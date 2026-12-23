@@ -1,6 +1,6 @@
 # 更新日志
 
-本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。完整提交历史见 [GitHub](https://github.com/Vithrive/Deepseek-Harness-for-VS-Code/commits/main)。
+本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。完整提交历史见 [GitHub](https://github.com/nnoskov/Deepseek-Harness-for-VS-Code/commits/main)。
 
 ## 1.1.8 —— Copilot 桥接视觉输入与失效会话恢复
 
