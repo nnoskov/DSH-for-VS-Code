@@ -1,6 +1,6 @@
 # DeepSeek Harness for VS Code
 
-[简体中文](https://github.com/nnoskov/Deepseek-Harness-for-VS-Code/blob/main/README.zh-CN.md) · **Русский**
+[简体中文](https://github.com/nnoskov/DSH-for-VS-Code/blob/main/README.zh-CN.md) · **Русский**
 
 Расширение VS Code без внешних зависимостей, которое подключает **DeepSeek Harness (DSH)** к VS Code в двух режимах:
 
@@ -9,7 +9,7 @@
 
 > **Мост Copilot не влияет на режим «Оригинальное окно»** — это лишь расширение возможностей для удобного программирования; если вы не выбираете эти модели, всё работает точно так же, как без моста.
 
-Если расширение вам нравится, поставьте звезду репозиторию [Deepseek-Harness-for-VS-Code](https://github.com/nnoskov/Deepseek-Harness-for-VS-Code).
+Если расширение вам нравится, поставьте звезду репозиторию [DSH-for-VS-Code](https://github.com/nnoskov/DSH-for-VS-Code).
 
 > **Совместимость версий**: начиная с **v0.8.34** это расширение поддерживает **dsh v0.1.2-rc.1 и новее** — автоматически выполняет появившуюся в этой версии аутентификацию в браузере для веб-интерфейса (управляемый расширением прокси аутентификации: панель и мост Copilot работают без входа и без лишних действий, подробнее в разделе «Аутентификация dsh web в браузере»); при этом сохраняется **обратная совместимость** со старыми версиями dsh без аутентификации (определение параметров запуска, автоматический откат между старым и новым форматами RPC-эндпоинтов). Начиная с **1.0.0** также поддерживается канал событий ответов **dsh 0.2.x** (`assistant/message`; старый `assistant/chunk` остаётся совместимым), и используются актуальные модели DeepSeek (`deepseek-flash` = V4.1-Flash, `deepseek-v4-pro`).
 
@@ -108,7 +108,7 @@
 ## 🚀 Быстрая установка
 
 - **Marketplace**: найдите **DeepSeek Harness for VSCode** в магазине расширений VS Code и установите в один клик ([страница Marketplace](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)).
-- **.vsix**: скачайте `deepseek-harness-vscode-<версия>.vsix` из [GitHub Releases](https://github.com/nnoskov/Deepseek-Harness-for-VS-Code/releases/latest), затем:
+- **.vsix**: скачайте `deepseek-harness-vscode-<версия>.vsix` из [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest), затем:
 
   ```bash
   code --install-extension deepseek-harness-vscode-<версия>.vsix
@@ -342,7 +342,7 @@ DSH: заново организует задачу собственным harne
 
 - Две линии возможностей: **Оригинальное окно** (встраивание веб-интерфейса DSH без изменений в боковую панель / вкладку редактора) и **мост Copilot** (регистрация DSH как чат-модели VS Code) — мост продолжает следить за эволюцией моделей DeepSeek и версий dsh; при несовпадении он явно предупреждает в расширении, а не деградирует молча;
 - Приглашаем всех тестировать и использовать расширение в разных операционных системах (Windows / macOS / Linux, а также в удалённых сценариях Remote-SSH, WSL, Dev Containers);
-- Если возникли проблемы, сообщайте о них в [GitHub Issues](https://github.com/nnoskov/Deepseek-Harness-for-VS-Code/issues); автор постарается ответить и улучшить расширение;
+- Если возникли проблемы, сообщайте о них в [GitHub Issues](https://github.com/nnoskov/DSH-for-VS-Code/issues); автор постарается ответить и улучшить расширение;
 - Ещё раз подчеркнём: **мост Copilot не влияет на режим «Оригинальное окно»** — панель всегда точно отображает веб-интерфейс DSH, ничего не внедряет, не изменяет и не перехватывает на странице, а также не вмешивается в вашу разработку плагинов DSH и настройку интерфейса. (Единственные два исключения — два отключаемых сопутствующих плагина: исправляющий горячие клавиши буфера обмена macOS `dsh-webview-clipboard` и перенаправляющий файловые ссылки диалога в проводник VS Code `dsh-vscode-file-links`; оба поставляются вместе с расширением и отключаются одним кликом.)
 
 ---
@@ -352,8 +352,8 @@ DSH: заново организует задачу собственным harne
 Это расширение написано на чистом JavaScript: npm install и компиляция не требуются:
 
 ```bash
-git clone https://github.com/nnoskov/Deepseek-Harness-for-VS-Code.git
-code Deepseek-Harness-for-VS-Code
+git clone https://github.com/nnoskov/DSH-for-VS-Code.git
+code DSH-for-VS-Code
 ```
 
 В VS Code нажмите `F5`, чтобы открыть окно хоста разработки расширений, затем откройте в нём папку вашего проекта. Собственная сборка и установка:
