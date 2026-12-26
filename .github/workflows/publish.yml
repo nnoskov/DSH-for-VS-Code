@@ -1,0 +1,71 @@
+name: Publish VS Code extension
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: publish-vsce-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  EXTENSION_ID: nnoskov.dsh-panel-vscode
+  VSCE_VERSION: 4.1.1
+
+jobs:
+  publish:
+    name: Package and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate extension identity and release version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          publisher="$(node -p "require('./package.json').publisher")"
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          actual_id="${publisher}.${name}"
+          tag_version="${GITHUB_REF_NAME#v}"
+
+          if [ "$actual_id" != "$EXTENSION_ID" ]; then
+            echo "::error::package.json identifies '$actual_id', but this repository publishes '$EXTENSION_ID'."
+            echo "Update publisher/name in package.json before releasing."
+            exit 1
+          fi
+
+          if [ "$version" != "$tag_version" ]; then
+            echo "::error::Release tag '$GITHUB_REF_NAME' does not match package.json version '$version'."
+            echo "Tag the release as v$version or update package.json first."
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "vsix=${name}-${version}.vsix" >> "$GITHUB_OUTPUT"
+          echo "Publishing ${actual_id} ${version} from ${GITHUB_REF_NAME}." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package VSIX
+        run: npx --yes "@vscode/vsce@${VSCE_VERSION}" package --out "${{ steps.meta.outputs.vsix }}"
+
+      - name: Attach VSIX to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" "${{ steps.meta.outputs.vsix }}" --clobber
+
+      # Requires a Trusted Publishing policy for nnoskov / DSH-for-VS-Code / publish.yml.
+      - name: Publish to Visual Studio Marketplace
+        run: npx --yes "@vscode/vsce@${VSCE_VERSION}" publish --packagePath "${{ steps.meta.outputs.vsix }}" --oidc --skip-duplicate

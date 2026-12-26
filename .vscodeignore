@@ -1,6 +1,7 @@
 .gitignore
 .vscodeignore
 *.vsix
+.github/**
 .vscode/**
 node_modules/**
 .git/**
