@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Chat list on the right",
+    "description": "Moves the left sidebar with workspaces, chats, and settings to the right edge of the window. Drag the panel borders to resize them; the conversation keeps its normal reading order."
+  }
+}

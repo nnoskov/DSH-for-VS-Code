@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-sidebar-version
+      name: '@local/dsh-sidebar-version'

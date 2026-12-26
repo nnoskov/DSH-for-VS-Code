@@ -190,6 +190,8 @@
 | `dshPanel.openSystemBrowser` | `false` | 扩展启动 dsh 时是否保留弹系统浏览器的旧行为 |
 | `dshPanel.installClipboardPlugin` | `true` | 自动安装内置 `dsh-webview-clipboard` 插件（v0.3.0 起：跨平台把面板内 `navigator.clipboard.writeText` 经宿主中继写入剪贴板，修复复制按钮静默失效；并修复 macOS 面板内编辑快捷键）。怀疑影响 dsh web 启动时可关闭对比 |
 | `dshPanel.installOpenExternalPlugin` | `true` | 自动安装内置 `dsh-vscode-open-external` 插件（v1.1.0 起）：面板内 `window.open`（典型：DeepSeek 账号登录授权页）改在本机系统浏览器打开——Remote-WSL / Remote-SSH 下由你的 Windows 浏览器打开 |
+| `dshPanel.installSidebarVersionPlugin` | `true` | 自动安装并启用内置 `@local/dsh-sidebar-version` 插件：在侧边栏 HARNESS 旁显示当前 DSH 版本和账户余额。需要 DSH `0.4.0-alpha.1` 或更高版本 |
+| `dshPanel.installChatListRightPlugin` | `true` | 自动安装并启用内置 `@local/dsh-chat-list-right` 插件：把工作区和聊天列表侧边栏移到 DSH 页面右侧。需要 DSH `0.4.0-alpha.1` 或更高版本 |
 | `dshPanel.workspaceFileLinkAction` | `revealAndOpen` | 对话里工作区文件/文件夹链接的点击行为（v1.1.3 起同时覆盖 `button.fileLink` 与普通 `<a href>` 本地路径链接）：`revealAndOpen` 资源管理器定位并打开 / `revealOnly` 仅定位 / `off` 不接管（保持 DSH 侧边栏打开，也不安装配套插件） |
 | `dshPanel.activeEditorContext` | `true` | 是否通过内置 Host 插件 `dsh-vscode-active-editor` 把 VS Code 活动编辑器（文件、光标、选区、未保存缓冲区）自动作为上下文提供给 DSH；关闭时不写状态文件，也不安装该插件 |
 

@@ -2211,6 +2211,13 @@ const OPEN_EXTERNAL_PLUGIN_NAME = 'dsh-vscode-open-external';
 // the state file written by this extension and provides the active VS Code file,
 // cursor, selection and unsaved buffer to the model as a system-reminder.
 const ACTIVE_EDITOR_PLUGIN_NAME = 'dsh-vscode-active-editor';
+// Bundled Web UI plugins (source directories under dsh-plugins/):
+// - dsh-sidebar-version adds the running DSH version and account balance to the sidebar brand;
+// - dsh-chat-list-right moves the workspaces/chats navigation column to the right edge.
+const SIDEBAR_VERSION_PLUGIN_NAME = '@local/dsh-sidebar-version';
+const SIDEBAR_VERSION_PLUGIN_DIR = 'dsh-sidebar-version';
+const CHAT_LIST_RIGHT_PLUGIN_NAME = '@local/dsh-chat-list-right';
+const CHAT_LIST_RIGHT_PLUGIN_DIR = 'dsh-chat-list-right';
 // 插件源码所在目录（打包进 .vsix，运行时按单一源头读取，避免模板字面量转义问题）。
 const BUNDLED_PLUGINS_DIR = 'dsh-plugins';
 // DSH 页面（iframe）与 webview 之间的握手 / 转发协议标识。
@@ -2306,22 +2313,25 @@ const VENDORED_PLUGINS_DIR = 'vendor';
  * 把插件同时写一份到 profile/vendor/ 并以 file: 依赖声明，pnpm 就会把它们当正常
  * 依赖保留并链接回 node_modules。
  * @param {string} name
+ * @param {string} [vendorDirName] Directory name under vendor/ when it differs from
+ *   the package name (for example a scoped @local package).
  * @returns {string}
  */
-function vendoredPluginSpec(name) {
-  return 'file:./' + VENDORED_PLUGINS_DIR + '/' + name;
+function vendoredPluginSpec(name, vendorDirName = name) {
+  return 'file:./' + VENDORED_PLUGINS_DIR + '/' + (vendorDirName || name);
 }
 
 /**
  * 幂等写入内置插件文件：同时写 vendor/<name>（pnpm 保留的稳定副本）与
  * node_modules/<name>（dsh 立即加载用；若已被 pnpm 链接到 vendor，写入等价）。
  * @param {string} profileDir
- * @param {string} name
+ * @param {string} name Package name; together with vendorDirName it also forms the node_modules path.
  * @param {Record<string, string>} files 相对路径 → 内容
+ * @param {string} [vendorDirName] Directory name under vendor/ (defaults to name).
  */
-async function writeBundledPlugin(profileDir, name, files) {
+async function writeBundledPlugin(profileDir, name, files, vendorDirName = name) {
   const bases = [
-    path.join(profileDir, VENDORED_PLUGINS_DIR, name),
+    path.join(profileDir, VENDORED_PLUGINS_DIR, vendorDirName || name),
     path.join(profileDir, 'node_modules', name)
   ];
   for (const base of bases) {
@@ -2339,11 +2349,12 @@ async function writeBundledPlugin(profileDir, name, files) {
  * @param {string} profileDir
  * @param {string} name
  * @param {string} version
+ * @param {string} [vendorDirName] Directory name under vendor/ (defaults to name).
  * @returns {Promise<boolean>}
  */
-async function bundledPluginNeedsInstall(profileDir, name, version) {
+async function bundledPluginNeedsInstall(profileDir, name, version, vendorDirName = name) {
   const installed = await installedPluginVersion(profileDir, name);
-  const vendored = await pluginVersionAt(path.join(profileDir, VENDORED_PLUGINS_DIR, name));
+  const vendored = await pluginVersionAt(path.join(profileDir, VENDORED_PLUGINS_DIR, vendorDirName || name));
   return installed !== version || vendored !== version;
 }
 
@@ -2355,16 +2366,17 @@ async function bundledPluginNeedsInstall(profileDir, name, version) {
  * @param {string} version 扩展内置版本
  * @param {() => Record<string, string>} filesGetter
  * @param {string} label 报错时给人看的插件名
+ * @param {string} [vendorDirName] Directory name under vendor/ (defaults to name).
  * @returns {Promise<boolean>} 本次是否发生新增/升级/修复（true 时需重启 dsh web 生效）
  */
-async function ensureBundledPlugin(profileDir, name, version, filesGetter, label) {
+async function ensureBundledPlugin(profileDir, name, version, filesGetter, label, vendorDirName = name) {
   try {
-    if (!(await bundledPluginNeedsInstall(profileDir, name, version))) {
-      await ensureProfileDeclaration(profileDir, name, vendoredPluginSpec(name));
+    if (!(await bundledPluginNeedsInstall(profileDir, name, version, vendorDirName))) {
+      await ensureProfileDeclaration(profileDir, name, vendoredPluginSpec(name, vendorDirName));
       return false;
     }
-    await writeBundledPlugin(profileDir, name, filesGetter());
-    await ensureProfileDeclaration(profileDir, name, vendoredPluginSpec(name));
+    await writeBundledPlugin(profileDir, name, filesGetter(), vendorDirName);
+    await ensureProfileDeclaration(profileDir, name, vendoredPluginSpec(name, vendorDirName));
     return true;
   } catch (e) {
     console.error(`[DeepSeek Harness] 安装内置插件 ${name} 失败：`, e);
@@ -2444,21 +2456,32 @@ function tryDshPluginAdd(plugin) {
 }
 
 /**
- * 读取随扩展分发的内置插件文件（相对路径 → 内容）。
+ * 递归读取随扩展分发的内置插件文件（相对路径 → 内容）。
  * 插件源码以真实文件形式放在 dsh-plugins/ 目录里（而非扩展内的模板字面量），
  * 避免正则反斜杠被模板转义折叠这类问题，也让插件可以单独语法检查。
- * @param {string} name 插件包名（= dsh-plugins/ 下的目录名）
+ * Both layouts are supported: Host/Client entries under lib/, and packages whose
+ * index.js/client.js, locales, icons and README live at the package root.
+ * @param {string} name Plugin source directory under dsh-plugins/
  * @returns {Record<string, string>} 相对路径 → 文件内容
  */
 function readBundledPluginFiles(name) {
   const base = path.join(__dirname, BUNDLED_PLUGINS_DIR, name);
-  const rels = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'];
   const files = {};
-  for (const rel of rels) {
-    const file = path.join(base, rel);
-    // Host-only bundled plugins have no client.js (for example, the active-editor plugin).
-    if (fs.existsSync(file)) files[rel] = fs.readFileSync(file, 'utf8');
+  function walk(dir) {
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(file);
+      } else if (entry.isFile()) {
+        const rel = path.relative(base, file).split(path.sep).join('/');
+        files[rel] = fs.readFileSync(file, 'utf8');
+      }
+    }
   }
+  walk(base);
   return files;
 }
 
@@ -2512,13 +2535,7 @@ async function ensureClipboardPlugin(profileDir) {
  * @returns {Record<string, string>} 相对路径 → 文件内容
  */
 function fileLinkPluginFiles() {
-  const base = path.join(__dirname, BUNDLED_PLUGINS_DIR, FILE_LINK_PLUGIN_NAME);
-  const rels = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'];
-  const files = {};
-  for (const rel of rels) {
-    files[rel] = fs.readFileSync(path.join(base, rel), 'utf8');
-  }
-  return files;
+  return readBundledPluginFiles(FILE_LINK_PLUGIN_NAME);
 }
 
 /** 内置工作区文件链接插件的版本（以插件自己的 package.json 为单一源头）。 */
@@ -2550,13 +2567,7 @@ async function ensureFileLinkPlugin(profileDir) {
  * @returns {Record<string, string>} 相对路径 → 文件内容
  */
 function openExternalPluginFiles() {
-  const base = path.join(__dirname, BUNDLED_PLUGINS_DIR, OPEN_EXTERNAL_PLUGIN_NAME);
-  const rels = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'];
-  const files = {};
-  for (const rel of rels) {
-    files[rel] = fs.readFileSync(path.join(base, rel), 'utf8');
-  }
-  return files;
+  return readBundledPluginFiles(OPEN_EXTERNAL_PLUGIN_NAME);
 }
 
 /** 内置外链/登录链接插件的版本（以插件自己的 package.json 为单一源头）。 */
@@ -2611,6 +2622,66 @@ async function ensureActiveEditorPlugin(profileDir) {
     activeEditorPluginVersion(),
     activeEditorPluginFiles,
     'DSH active editor context plugin'
+  );
+}
+
+/** Files of the bundled sidebar version/balance UI plugin. */
+function sidebarVersionPluginFiles() {
+  return readBundledPluginFiles(SIDEBAR_VERSION_PLUGIN_DIR);
+}
+
+/** Version from the bundled plugin's own package.json. */
+function sidebarVersionPluginVersion() {
+  try {
+    return JSON.parse(sidebarVersionPluginFiles()['package.json']).version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/**
+ * Install and enable the bundled sidebar version/balance UI plugin.
+ * Uses the unscoped vendor directory name for the scoped package, so a profile
+ * that already installed vendor/dsh-sidebar-version manually stays compatible.
+ * @returns {Promise<boolean>} Whether anything was added, upgraded or repaired.
+ */
+async function ensureSidebarVersionPlugin(profileDir) {
+  return ensureBundledPlugin(
+    profileDir,
+    SIDEBAR_VERSION_PLUGIN_NAME,
+    sidebarVersionPluginVersion(),
+    sidebarVersionPluginFiles,
+    'DSH sidebar version plugin',
+    SIDEBAR_VERSION_PLUGIN_DIR
+  );
+}
+
+/** Files of the bundled right-aligned workspaces/chats list UI plugin. */
+function chatListRightPluginFiles() {
+  return readBundledPluginFiles(CHAT_LIST_RIGHT_PLUGIN_DIR);
+}
+
+/** Version from the bundled plugin's own package.json. */
+function chatListRightPluginVersion() {
+  try {
+    return JSON.parse(chatListRightPluginFiles()['package.json']).version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/**
+ * Install and enable the bundled right-aligned workspaces/chats list UI plugin.
+ * @returns {Promise<boolean>} Whether anything was added, upgraded or repaired.
+ */
+async function ensureChatListRightPlugin(profileDir) {
+  return ensureBundledPlugin(
+    profileDir,
+    CHAT_LIST_RIGHT_PLUGIN_NAME,
+    chatListRightPluginVersion(),
+    chatListRightPluginFiles,
+    'DSH chat list right plugin',
+    CHAT_LIST_RIGHT_PLUGIN_DIR
   );
 }
 
@@ -2674,6 +2745,18 @@ async function ensureDshPlugins() {
     // an already installed plugin stays silent because no state file is available.
     if (activeEditorContextEnabled()) {
       if (await ensureActiveEditorPlugin(profileDir)) {
+        changed = true;
+      }
+    }
+    // Bundled Web UI plugins. They are enabled in dsh.profile.bundles by
+    // ensureProfileDeclaration, just like the other bundled bundles.
+    if (cfg().get('dshPanel.installSidebarVersionPlugin', true)) {
+      if (await ensureSidebarVersionPlugin(profileDir)) {
+        changed = true;
+      }
+    }
+    if (cfg().get('dshPanel.installChatListRightPlugin', true)) {
+      if (await ensureChatListRightPlugin(profileDir)) {
         changed = true;
       }
     }
@@ -5375,6 +5458,15 @@ module.exports.__internals = {
   activeEditorPluginVersion,
   ensureActiveEditorPlugin,
   ACTIVE_EDITOR_PLUGIN_NAME,
+  sidebarVersionPluginFiles,
+  sidebarVersionPluginVersion,
+  ensureSidebarVersionPlugin,
+  SIDEBAR_VERSION_PLUGIN_NAME,
+  chatListRightPluginFiles,
+  chatListRightPluginVersion,
+  ensureChatListRightPlugin,
+  CHAT_LIST_RIGHT_PLUGIN_NAME,
+  readBundledPluginFiles,
   ACTIVE_EDITOR_SELECTED_TEXT_LIMIT,
   ACTIVE_EDITOR_BUFFER_TEXT_LIMIT,
   snapshotActiveEditor,

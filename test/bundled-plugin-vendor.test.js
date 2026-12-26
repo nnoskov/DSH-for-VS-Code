@@ -65,6 +65,20 @@ const PLUGINS = [
     version: () => I.activeEditorPluginVersion(),
     files: () => I.activeEditorPluginFiles(),
     ensure: (dir) => I.ensureActiveEditorPlugin(dir)
+  },
+  {
+    name: I.SIDEBAR_VERSION_PLUGIN_NAME,
+    vendorDir: 'dsh-sidebar-version',
+    version: () => I.sidebarVersionPluginVersion(),
+    files: () => I.sidebarVersionPluginFiles(),
+    ensure: (dir) => I.ensureSidebarVersionPlugin(dir)
+  },
+  {
+    name: I.CHAT_LIST_RIGHT_PLUGIN_NAME,
+    vendorDir: 'dsh-chat-list-right',
+    version: () => I.chatListRightPluginVersion(),
+    files: () => I.chatListRightPluginFiles(),
+    ensure: (dir) => I.ensureChatListRightPlugin(dir)
   }
 ];
 
@@ -74,19 +88,28 @@ const PLUGINS = [
     try {
       console.log('[' + plugin.name + ']');
       const installedDir = path.join(profileDir, 'node_modules', plugin.name);
-      const vendoredDir = path.join(profileDir, 'vendor', plugin.name);
+      const vendorDir = plugin.vendorDir || plugin.name;
+      const vendoredDir = path.join(profileDir, 'vendor', vendorDir);
       ok((await plugin.ensure(profileDir)) === true, '首次安装返回「有变化」');
       ok(JSON.parse(fs.readFileSync(path.join(installedDir, 'package.json'), 'utf8')).version === plugin.version(), 'node_modules 副本版本正确');
+      ok(JSON.parse(fs.readFileSync(path.join(installedDir, 'package.json'), 'utf8')).name === plugin.name, 'copied package name matches the bundle name');
       ok(fs.existsSync(path.join(vendoredDir, 'package.json')), 'vendor 副本已落盘');
       const pluginFiles = plugin.files();
-      ok(fs.readFileSync(path.join(vendoredDir, 'lib', 'index.js'), 'utf8') === pluginFiles['lib/index.js'], 'vendored Host entry matches the bundled file');
-      if (pluginFiles['lib/client.js'] !== undefined) {
-        ok(fs.readFileSync(path.join(vendoredDir, 'lib', 'client.js'), 'utf8') === pluginFiles['lib/client.js'], 'vendored client copy matches the bundled file');
+      const hostEntry = pluginFiles['lib/index.js'] !== undefined ? 'lib/index.js' : 'index.js';
+      const clientEntry = pluginFiles['lib/client.js'] !== undefined
+        ? 'lib/client.js'
+        : (pluginFiles['client.js'] !== undefined ? 'client.js' : null);
+      ok(fs.readFileSync(path.join(vendoredDir, hostEntry), 'utf8') === pluginFiles[hostEntry], 'vendored Host entry matches the bundled file');
+      ok(Object.entries(pluginFiles).every(([rel, content]) =>
+        fs.readFileSync(path.join(vendoredDir, rel), 'utf8') === content &&
+        fs.readFileSync(path.join(installedDir, rel), 'utf8') === content), 'all bundled files (entries, locales, icons, README) were copied');
+      if (clientEntry !== null) {
+        ok(fs.readFileSync(path.join(vendoredDir, clientEntry), 'utf8') === pluginFiles[clientEntry], 'vendored client copy matches the bundled file');
       } else {
         ok(!fs.existsSync(path.join(vendoredDir, 'lib', 'client.js')), 'Host-only plugin does not write an unused client.js');
       }
       const pkg = JSON.parse(fs.readFileSync(path.join(profileDir, 'package.json'), 'utf8'));
-      ok(pkg.dependencies && pkg.dependencies[plugin.name] === 'file:./vendor/' + plugin.name, 'profile dependencies 声明为 file:./vendor/<name>');
+      ok(pkg.dependencies && pkg.dependencies[plugin.name] === 'file:./vendor/' + vendorDir, 'profile dependencies 声明为 file:./vendor/<name>');
       ok(pkg.dsh.profile.bundles.includes(plugin.name), '仍登记在 dsh.profile.bundles');
       ok((await plugin.ensure(profileDir)) === false, '重复调用幂等（无变化不提示重启）');
 
@@ -99,9 +122,9 @@ const PLUGINS = [
       fs.rmSync(installedDir, { recursive: true, force: true });
       fs.rmSync(vendoredDir, { recursive: true, force: true });
       ok((await plugin.ensure(profileDir)) === true, 'vendor 与 node_modules 全缺失时能重建');
-      ok(fs.existsSync(path.join(vendoredDir, 'lib', 'index.js')) && fs.existsSync(path.join(installedDir, 'lib', 'index.js')), 'both Host entries were restored');
-      if (pluginFiles['lib/client.js'] !== undefined) {
-        ok(fs.existsSync(path.join(vendoredDir, 'lib', 'client.js')) && fs.existsSync(path.join(installedDir, 'lib', 'client.js')), 'both client copies were restored');
+      ok(fs.existsSync(path.join(vendoredDir, hostEntry)) && fs.existsSync(path.join(installedDir, hostEntry)), 'both Host entries were restored');
+      if (clientEntry !== null) {
+        ok(fs.existsSync(path.join(vendoredDir, clientEntry)) && fs.existsSync(path.join(installedDir, clientEntry)), 'both client copies were restored');
       }
     } finally {
       fs.rmSync(profileDir, { recursive: true, force: true });

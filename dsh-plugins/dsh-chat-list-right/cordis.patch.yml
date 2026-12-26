@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-chat-list-right
+      name: '@local/dsh-chat-list-right'

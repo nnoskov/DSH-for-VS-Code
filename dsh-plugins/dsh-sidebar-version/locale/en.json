@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sidebar version and balance",
+    "description": "Shows the running DeepSeek Harness version next to HARNESS and the current account balance in the expanded sidebar. Click the balance to switch between CNY and USD; the currency choice is remembered."
+  }
+}

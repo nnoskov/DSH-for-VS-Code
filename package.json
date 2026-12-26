@@ -77,6 +77,16 @@
           "default": true,
           "description": "Automatically install the bundled dsh-vscode-open-external plugin (since v1.1.0): window.open calls in the DSH panel (typically the DeepSeek account sign-in page) open in the local system browser instead. In Remote-SSH / Remote-WSL the client browser (for example, Windows) is used, so sign-in works even when the remote has no graphical browser."
         },
+        "dshPanel.installSidebarVersionPlugin": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically install and enable the bundled @local/dsh-sidebar-version plugin: shows the running DSH version and account balance beside HARNESS in the sidebar. Requires DSH 0.4.0-alpha.1 or newer."
+        },
+        "dshPanel.installChatListRightPlugin": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically install and enable the bundled @local/dsh-chat-list-right plugin: moves the workspace and chat navigation sidebar to the right side of the DSH page. Requires DSH 0.4.0-alpha.1 or newer."
+        },
         "dshPanel.workspaceFileLinkAction": {
           "type": "string",
           "default": "revealAndOpen",
