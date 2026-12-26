@@ -184,7 +184,7 @@ vscodeStub.workspace.workspaceFolders = [{ uri: fileUri(REPO) }];
   vscodeStub.workspace.workspaceFolders = [];
   ok((await I.resolveWorkspaceTarget('extension.js')) === null, '没有打开工作区时 → null');
   vscodeStub.workspace.workspaceFolders = [{ uri: fileUri(path.join(REPO, 'media')) }, { uri: fileUri(REPO) }];
-  ok((await I.resolveWorkspaceTarget('extension.js')) !== null, '多工作区：逐个根尝试直到命中');
+  ok((await I.resolveWorkspaceTarget('extension.js')) !== null, 'Multi-workspace: Try each root one by one until a match is found');
   vscodeStub.workspace.workspaceFolders = [{ uri: fileUri(REPO) }];
 
   // ── [5] dsh-reveal-path 消息处理 ─────────────────────────────

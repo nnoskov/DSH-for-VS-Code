@@ -1432,24 +1432,24 @@ function maybeGuideAuth(isTab) {
   if (now - lastAuthPromptAt < 3 * 60 * 1000) return;
   lastAuthPromptAt = now;
   const hasProxy = !!authProxy; // 无代理 = 真远程/非回环：给浏览器认证出路
-  const restartAction = '重启并接管 dsh web…';
+  const restartAction = 'Restart and take over dsh web…';
   const actions = hasProxy
-    ? ['粘贴认证链接', restartAction]
-    : ['在浏览器中打开（携带令牌）', '粘贴认证链接'];
+    ? ['Paste the verification link', restartAction]
+    : ['Open in browser (with token)', 'Paste the verification link'];
   const message = hasProxy
-    ? '新版 dsh web 启用了浏览器认证，当前实例不是由本窗口启动，无法静默认证。'
-    : '新版 dsh web 需要浏览器认证，当前 Remote/非回环场景无法在面板内自动代理认证。';
+    ? 'The new version of DSH Web has enabled browser-based authentication. Since the current instance was not launched from this window, silent authentication cannot be performed.'
+    : 'The new version of DSH Web requires browser-based authentication; in remote or non-loopback scenarios, automatic proxy-based authentication cannot be performed within the panel.';
   vscode.window.showWarningMessage(message, ...actions).then(async (choice) => {
     if (!choice) return;
     if (choice === restartAction) {
       const confirmed = await vscode.window.showWarningMessage(
-        '重启会中断正在使用此 dsh web 的浏览器、VS Code 窗口和任务。要继续吗？',
-        { modal: true }, '重启'
+        'A restart will interrupt browsers, VS Code windows, and tasks currently using this dsh web. Do you want to continue?',
+        { modal: true }, 'Restart'
       );
-      if (confirmed !== '重启') return;
+      if (confirmed !== 'Restart') return;
       const ok = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification,
-        title: '正在重启 dsh web 以完成自动认证…',
+        title: 'Restarting dsh web to complete automatic authentication…',
         cancellable: false
       }, async () => {
         const installed = await ensureDshInstalled();
@@ -1461,9 +1461,9 @@ function maybeGuideAuth(isTab) {
         if (isTab && tabReloadFn) tabReloadFn();
         else if (activeView) render(activeView);
       } else {
-        vscode.window.showErrorMessage('dsh web 重启失败，请手动重启后重试。');
+        vscode.window.showErrorMessage('DSH Web failed to restart; please restart it manually and try again.');
       }
-    } else if (choice === '在浏览器中打开（携带令牌）') {
+    } else if (choice === 'Open in browser (with token)') {
       await vscode.commands.executeCommand('dshPanel.openInBrowser');
       lastAuthPromptAt = 0;
       // 浏览器完成认证后，用户可手动刷新面板查看（真远程面板仍无法带 Cookie）。
@@ -1891,8 +1891,8 @@ function buildLoadingHtml() {
 </head>
 <body>
   <div style="text-align:center;">
-    <div>正在启动 DeepSeek Harness…</div>
-    <div class="sub">工作区：${escapeHtml(getWorkspaceDir())}</div>
+    <div>Launching DeepSeek Harness…</div>
+    <div class="sub">Workspace: ${escapeHtml(getWorkspaceDir())}</div>
   </div>
 </body>
 </html>`;
@@ -1923,10 +1923,10 @@ function buildErrorHtml(reason) {
 </head>
 <body>
   <div class="box">
-    <div class="title">无法连接 DeepSeek Harness</div>
+    <div class="title">Unable to connect to DeepSeek Harness</div>
     <div class="sub">${escapeHtml(reason)}</div>
-    <div class="hint">请确认 dsh 已安装，或点击面板顶部的“刷新”重试。</div>
-    <div class="hint">如未安装 dsh 请参考：https://www.runoob.com/deepseek-harness/deepseek-harness-install.html</div>
+    <div class="hint">Please ensure that dsh is installed, or click "Refresh" at the top of the panel to retry.</div>
+    <div class="hint">If you have not installed dsh, please refer to: https://www.deepseek.com/en/harness/</div>
   </div>
 </body>
 </html>`;
@@ -1958,8 +1958,8 @@ function buildSuspendedHtml() {
 </head>
 <body>
   <div class="box">
-    <div class="title">DeepSeek Harness 已在标签页中打开</div>
-    <div class="sub">关闭标签页后，本侧边栏面板会自动恢复加载。</div>
+    <div class="title">DeepSeek Harness has been opened in a tab.</div>
+    <div class="sub">This sidebar panel will automatically reload after the tab is closed.</div>
   </div>
 </body>
 </html>`;
@@ -2942,8 +2942,8 @@ async function preparePanelHtml(isTab) {
     return {
       ok: false,
       kind: 'unreachable',
-      reason: `无法连接 ${endpoint}，且自动启动未成功（或已关闭自动启动）。` + (needsPortForwarding()
-        ? '请在 VS Code 的 Remote 设置中核对 dshPanel.url 与远程 DSH 实际监听地址；若使用自动启动，也请核对 dshPanel.port。'
+      reason: `Unable to connect ${endpoint}，And automatic startup failed (or automatic startup has been disabled).` + (needsPortForwarding()
+        ? 'Please verify that `dshPanel.url` in the VS Code Remote settings matches the actual address on which the remote DSH is listening; if you are using the automatic startup feature, please also verify `dshPanel.port`.'
         : '')
     };
   }
@@ -2963,10 +2963,10 @@ async function preparePanelHtml(isTab) {
       ok: false,
       kind: 'unauthorized',
       reason: hasProxy
-        ? 'dsh web 新版启用了浏览器认证，当前实例不是由本窗口启动，无法静默认证。' +
-          '请在通知中粘贴当前实例打印的认证链接，无需重启服务。'
-        : 'dsh web 新版需要浏览器认证，当前 Remote/非回环场景无法在面板内自动代理认证。' +
-          '请查看通知：在浏览器中打开携带令牌的链接完成认证，或粘贴 dsh web 打印的认证链接。'
+        ? 'dsh web the new version utilizes browser-based authentication; since the current instance was not launched from this window, silent authentication cannot be performed.' +
+          'Please paste the authentication link generated by the current instance into the notification; there is no need to restart the service.'
+        : 'The new version of DSH Web requires browser-based authentication; in remote or non-loopback scenarios, automatic proxy authentication cannot be performed within the panel.' +
+          'Please refer to the notification: complete the authentication by opening the link (which contains a token) in your browser, or by pasting the authentication link provided by DSH Web Print.'
     };
   }
   try {
@@ -5266,7 +5266,7 @@ function activate(context) {
       }
     } else {
       view.description = '重启失败';
-      view.webview.html = buildErrorHtml('重启 dsh web 后仍无法连接，请确认端口未被占用或 dsh 可正常启动。');
+      view.webview.html = buildErrorHtml('If you are still unable to connect after restarting dsh web, please verify that the port is not already in use and that dsh can start up correctly.');
     }
   });
 
@@ -5281,12 +5281,12 @@ function activate(context) {
     // 发送目标：优先编辑器标签页，其次侧边栏面板。
     const target = activeTab || activeView;
     if (!editor || !target) {
-      vscode.window.showWarningMessage('请先打开 DeepSeek Harness 面板或标签页并选中代码');
+      vscode.window.showWarningMessage('Please first open the DeepSeek Harness panel or tab and select the code.');
       return;
     }
     const selection = editor.selection;
     if (selection.isEmpty) {
-      vscode.window.showWarningMessage('请先选中代码片段');
+      vscode.window.showWarningMessage('Please select a code snippet first.');
       return;
     }
     const document = editor.document;
