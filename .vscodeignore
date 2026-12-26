@@ -6,3 +6,4 @@ node_modules/**
 .git/**
 test/**
 proxy/*.log
+.dsh-dev-home/**
