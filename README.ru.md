@@ -115,11 +115,17 @@
 
 ## 🚀 Быстрая установка
 
-- **Marketplace**: найдите **DSH for VS Code** в магазине расширений VS Code и установите в один клик ([страница Marketplace](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)).
-- **.vsix**: скачайте `deepseek-harness-vscode-<версия>.vsix` из [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest), затем:
+- **Marketplace**: установите расширение из [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nnoskov.dsh-panel-vscode) (идентификатор `nnoskov.dsh-panel-vscode`) или выполните:
 
   ```bash
-  code --install-extension deepseek-harness-vscode-<версия>.vsix
+  code --install-extension nnoskov.dsh-panel-vscode
+  ```
+
+  Этот форк публикуется только как `nnoskov.dsh-panel-vscode`. Страница `vithrive.deepseek-harness-vscode` относится к отдельному расширению upstream и не получает обновлений из релизов этого репозитория.
+- **.vsix**: скачайте `dsh-panel-vscode-<версия>.vsix` из [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest), затем:
+
+  ```bash
+  code --install-extension dsh-panel-vscode-<версия>.vsix
   ```
 
   или в VS Code: `Ctrl+Shift+P` → `Extensions: Install from VSIX...`.
@@ -386,7 +392,7 @@ code DSH-for-VS-Code
 
 ```bash
 npx --yes @vscode/vsce package --allow-missing-repository
-code --install-extension deepseek-harness-vscode-<версия>.vsix
+code --install-extension dsh-panel-vscode-<версия>.vsix
 ```
 
 ## Предварительные требования и известные ограничения

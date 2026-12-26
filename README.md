@@ -115,11 +115,17 @@ If you like this extension, please star the [DSH-for-VS-Code](https://github.com
 
 ## 🚀 Quick installation
 
-- **Marketplace**: search for **DSH for VS Code** in the VS Code Extensions marketplace and install it in one click ([Marketplace page](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)).
-- **.vsix**: download `deepseek-harness-vscode-<version>.vsix` from [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest), then:
+- **Marketplace**: install the extension from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nnoskov.dsh-panel-vscode) (extension ID `nnoskov.dsh-panel-vscode`), or run:
 
   ```bash
-  code --install-extension deepseek-harness-vscode-<version>.vsix
+  code --install-extension nnoskov.dsh-panel-vscode
+  ```
+
+  This fork is published only as `nnoskov.dsh-panel-vscode`. The upstream `vithrive.deepseek-harness-vscode` listing is a separate extension and is not updated by releases from this repository.
+- **.vsix**: download `dsh-panel-vscode-<version>.vsix` from [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest), then:
+
+  ```bash
+  code --install-extension dsh-panel-vscode-<version>.vsix
   ```
 
   or in VS Code: `Ctrl+Shift+P` → `Extensions: Install from VSIX...`.
@@ -382,7 +388,7 @@ In VS Code, press `F5` to open an Extension Development Host window, then open y
 
 ```bash
 npx --yes @vscode/vsce package --allow-missing-repository
-code --install-extension deepseek-harness-vscode-<version>.vsix
+code --install-extension dsh-panel-vscode-<version>.vsix
 ```
 
 ## Prerequisites and known limitations

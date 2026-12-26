@@ -115,11 +115,17 @@
 
 ## 🚀 快速安装
 
-- **Marketplace**：在 VS Code 扩展市场搜索 **DSH for VS Code** 一键安装（[Marketplace 页面](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)）。
-- **.vsix**：从 [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest) 下载 `deepseek-harness-vscode-<版本>.vsix`，然后：
+- **Marketplace**：从 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nnoskov.dsh-panel-vscode) 安装扩展（扩展 ID `nnoskov.dsh-panel-vscode`），或运行：
 
   ```bash
-  code --install-extension deepseek-harness-vscode-<版本>.vsix
+  code --install-extension nnoskov.dsh-panel-vscode
+  ```
+
+  本 fork 仅以 `nnoskov.dsh-panel-vscode` 发布。`vithrive.deepseek-harness-vscode` 是上游的独立扩展，不会收到本仓库发布版本的更新。
+- **.vsix**：从 [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest) 下载 `dsh-panel-vscode-<版本>.vsix`，然后：
+
+  ```bash
+  code --install-extension dsh-panel-vscode-<版本>.vsix
   ```
 
   或在 VS Code 中：`Ctrl+Shift+P` → `Extensions: Install from VSIX...`。
@@ -390,7 +396,7 @@ code DSH-for-VS-Code
 
 ```bash
 npx --yes @vscode/vsce package --allow-missing-repository
-code --install-extension deepseek-harness-vscode-<版本>.vsix
+code --install-extension dsh-panel-vscode-<版本>.vsix
 ```
 
 ## 前置条件与已知限制
