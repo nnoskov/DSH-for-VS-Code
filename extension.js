@@ -5303,23 +5303,23 @@ function activate(context) {
     const running = await checkUrl(getUrl());
     if (running && !managedChild) {
       const choice = await vscode.window.showWarningMessage(
-        '当前 dsh web 不是由本窗口启动的，重启会中断所有正在使用它的窗口及其任务。确定要重启吗？',
+        'The current DSH web instance was not launched from this window; restarting it will interrupt all other windows and tasks currently using it. Are you sure you want to restart?',
         { modal: true },
-        '重启'
+        'Restart'
       );
-      if (choice !== '重启') {
+      if (choice !== 'Restart') {
         return;
       }
     }
 
-    view.description = '正在重启';
+    view.description = 'Restarting';
     view.webview.html = buildLoadingHtml();
 
     const installed = await ensureDshInstalled();
     if (activeView !== view) return;
     if (!installed) {
       view.description = '未安装 dsh';
-      view.webview.html = buildErrorHtml('未检测到 DeepSeek Harness (dsh)，无法重启。请先安装后重试。');
+      view.webview.html = buildErrorHtml('DeepSeek Harness (dsh) not detected; unable to restart. Please install it and try again.');
       return;
     }
 
