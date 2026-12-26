@@ -2,6 +2,13 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。完整提交历史见 [GitHub](https://github.com/nnoskov/DSH-for-VS-Code/commits/main)。
 
+## 2.0.1 — Automated Marketplace releases and fork identity cleanup
+
+- **Automated releases**: added a GitHub Actions workflow triggered by `release.published`. It validates that the tag matches `package.json` and that the manifest identifies the fork as `nnoskov.dsh-panel-vscode`, packages `dsh-panel-vscode-<version>.vsix`, attaches it to the GitHub Release, and publishes to Visual Studio Marketplace with Trusted Publishing (OIDC) and `--skip-duplicate`.
+- **Consistent publisher and extension ID**: all READMEs now link to the fork's own Marketplace listing `nnoskov.dsh-panel-vscode`, show the matching install command, and use the fork's VSIX filename. The upstream `vithrive.deepseek-harness-vscode` listing is documented as a separate extension.
+- **English restart prompts**: translated the remaining restart confirmation, restarting status, and restart error strings in the panel to English.
+- **Packaging**: excluded `.github/**` from the VSIX.
+
 ## 2.0.0 — VS Code active editor context and English-first release
 
 This is a major release because the project's primary language and documentation surface changed: the manifest UI text, new code comments and tests are English, and `README.md` is now the primary English README with switchable Russian and Chinese versions.
