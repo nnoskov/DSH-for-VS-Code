@@ -7,7 +7,9 @@ A zero-dependency VS Code extension that connects **DeepSeek Harness (DSH)** to 
 1. **Original window**: embeds the DSH web interface unchanged in the VS Code sidebar / secondary sidebar / editor tab, automatically detects and starts the DSH service — without script injection, UI modification, or interaction interception. It does not interfere with any of your DSH customizations: page organization, third-party plugin setup, and so on.
 2. **Copilot bridge (since v0.7.13)**: registers DSH as a VS Code chat model — **DeepSeek Harness models** appear in the model picker: `DSH (DeepSeek Harness)` uses the default model from DSH settings, while the other items map strictly to current official DeepSeek models (their names are updated with DeepSeek model releases). Select an item to solve tasks in Copilot Chat using DSH's powerful task orchestration and tool calling.
 
-> **The Copilot bridge does not affect the Original window mode** — it only adds a convenient coding option; if you do not select these models, everything works exactly as it does without the bridge.
+> **⚠️ The Copilot bridge is not recommended for regular use because it consumes more tokens than the Original window mode.** Use the Original window whenever possible; choose the Copilot bridge only if you specifically need Copilot Chat integration.
+
+> **The Copilot bridge does not affect the Original window mode** — it is an optional integration; if you do not select these models, everything works exactly as it does without the bridge.
 
 If you like this extension, please star the [DSH-for-VS-Code](https://github.com/nnoskov/DSH-for-VS-Code) repository.
 
@@ -259,6 +261,8 @@ If DSH runs on another machine and the connection does not go through VS Code Re
 ---
 
 ## 🧭 Copilot bridge: user guide
+
+> **⚠️ Not recommended:** the Copilot bridge uses more tokens than working in the Original window. Prefer the Original window unless you specifically need to work through Copilot Chat.
 
 ### Quick start
 

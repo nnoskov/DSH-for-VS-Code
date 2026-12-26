@@ -7,7 +7,9 @@
 1. **忠实窗口**：把 DSH 的 Web GUI 原样内嵌到 VS Code 侧边栏 / 辅助侧边栏 / 编辑器标签页，自动检测、启动 DSH 服务——不注入脚本、不改写界面、不拦截交互，不影响你对 DSH 的页面组织、第三方插件装配等任何二次开发行为；
 2. **Copilot 桥接（v0.7.13 起）**：把 DSH 注册为 VS Code 聊天模型——模型选择器里出现 **DeepSeek Harness 下属模型** 条目（`DSH (DeepSeek Harness)` 跟随 DSH 设置里的默认模型，其余条目固定对应 DeepSeek 官方现役模型，条目名随 DeepSeek 模型版本更新），选中即可在 Copilot Chat 里借助 DSH 强大的任务编排与工具调用能力解题。
 
-> **Copilot 桥接不影响「忠实窗口」形态**——它只是为便捷编程而做的功能提升；你不选这些模型条目时，一切与没有桥接功能时完全一样。
+> **⚠️ 不建议日常使用 Copilot bridge 模式，因为它比「忠实窗口」模式消耗更多 token。** 请尽量使用「忠实窗口」；只有确实需要 Copilot Chat 集成时，才选择 Copilot bridge。
+
+> **Copilot 桥接不影响「忠实窗口」形态**——它是可选集成；你不选这些模型条目时，一切与没有桥接功能时完全一样。
 
 如果喜欢本扩展请转至 [DSH-for-VS-Code](https://github.com/nnoskov/DSH-for-VS-Code) 星标助力。
 
@@ -263,6 +265,8 @@ dsh `0.1.2-rc` 起为 Web GUI 启用了浏览器认证：每次 `dsh web` 启动
 ---
 
 ## 🧭 Copilot 桥接：操作指南
+
+> **⚠️ 不推荐：** Copilot bridge 消耗的 token 多于「忠实窗口」模式。除非确实需要经由 Copilot Chat 工作，否则请优先使用「忠实窗口」。
 
 ### 快速上手
 
