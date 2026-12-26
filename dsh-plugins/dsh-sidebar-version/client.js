@@ -12,15 +12,20 @@ window.__ModuleLoader__.load({
     const rootStyle = {
       display: 'inline-flex',
       alignItems: 'center',
-      gap: '8px',
-      flex: 'none',
+      gap: '4px',
+      flex: '0 1 auto',
+      minWidth: 0,
+      maxWidth: '100%',
       height: '24px',
     }
     const wordmarkStyle = {
       display: 'inline-flex',
       alignItems: 'center',
-      flex: 'none',
+      flex: '0 1 auto',
+      width: '96px',
+      minWidth: 0,
       height: '24px',
+      overflow: 'hidden',
     }
     const stackStyle = {
       display: 'inline-flex',
@@ -29,7 +34,7 @@ window.__ModuleLoader__.load({
       justifyContent: 'center',
       gap: '0px',
       flex: 'none',
-      width: '52px',
+      minWidth: '52px',
       height: '24px',
       lineHeight: 0,
     }
@@ -53,11 +58,12 @@ window.__ModuleLoader__.load({
       textAlign: 'center',
     }
     const balanceStyle = {
-      position: 'absolute',
-      right: '0px',
-      top: '50%',
-      transform: 'translateY(-50%)',
-      display: 'inline-block',
+      display: 'block',
+      flex: '0 0 auto',
+      minWidth: 0,
+      maxWidth: '100%',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
       color: 'var(--dsw-alias-label-primary)',
       fontFamily: 'inherit',
       fontSize: '11px',
@@ -68,8 +74,8 @@ window.__ModuleLoader__.load({
       whiteSpace: 'nowrap',
       cursor: 'pointer',
       userSelect: 'none',
-      padding: '4px 2px',
-      zIndex: 1,
+      padding: '4px 0px',
+      margin: '-4px 0px',
     }
     const BALANCE_CURRENCY_KEY = 'dsh.sidebar-version.balance-currency'
     const balanceSymbols = { CNY: '¥', USD: '$' }
@@ -104,9 +110,9 @@ window.__ModuleLoader__.load({
 
     function readCurrency() {
       try {
-        return window.localStorage.getItem(BALANCE_CURRENCY_KEY) === 'USD' ? 'USD' : 'CNY'
+        return window.localStorage.getItem(BALANCE_CURRENCY_KEY) === 'CNY' ? 'CNY' : 'USD'
       } catch (_storageUnavailable) {
-        return 'CNY'
+        return 'USD'
       }
     }
 
@@ -176,6 +182,7 @@ window.__ModuleLoader__.load({
       return h('span', { style: rootStyle, 'data-dsh-sidebar-version': '' },
         h('span', {
           style: wordmarkStyle,
+          'data-dsh-sidebar-wordmark': '',
           'aria-hidden': 'true',
           dangerouslySetInnerHTML: { __html: WORDMARK_SVG },
         }),
@@ -205,6 +212,7 @@ window.__ModuleLoader__.load({
             style.id = 'dsh-sidebar-version-balance-style'
             style.textContent = [
               'button:has([data-slot="sidebar.brand.name"]) { position: relative; }',
+              '[data-dsh-sidebar-wordmark] svg { display: block; width: 100%; height: auto; }',
               '[data-dsh-sidebar-balance]:hover { color: var(--dsw-alias-brand-primary); }',
             ].join('\n')
             document.head.appendChild(style)

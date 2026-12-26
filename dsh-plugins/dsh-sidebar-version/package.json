@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-sidebar-version",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Shows the running DeepSeek Harness version beside HARNESS and the account balance in the expanded sidebar.",
   "type": "module",
