@@ -1,6 +1,6 @@
-# DeepSeek Harness for VS Code
+# DSH for VS Code
 
-**简体中文** · [Русский](https://github.com/nnoskov/DSH-for-VS-Code/blob/main/README.md)
+[English](https://github.com/nnoskov/DSH-for-VS-Code/blob/main/README.md) · [Русский](https://github.com/nnoskov/DSH-for-VS-Code/blob/main/README.ru.md) · **简体中文**
 
 一个零依赖的 VS Code 扩展，把 **DeepSeek Harness (DSH)** 接入 VS Code 的两种形态：
 
@@ -15,7 +15,13 @@
 
 ## 🆕 最近版本新增功能
 
-**从 Marketplace 1.1.3 升级？** 这次更新包含以下四个版本的改动：
+### v2.0.0 —— VS Code 活动文件上下文与英文优先项目
+
+- **VS Code 活动文件上下文**：扩展会在每轮第一步、快照发生变化时自动向 DSH 发送活动编辑器的有界快照——文件、绝对/相对路径、语言、光标、选区以及未保存/未命名缓冲区。详见下文「VS Code 活动文件上下文」。
+- **英文优先项目**：`package.json` 的设置描述、枚举描述与命令标题已改为英文；主 README 现为英文，完整的俄语和中文版本可通过语言切换器访问。新的注释、测试和更新日志条目使用英文。
+- **新插件与测试**：新增内置 Host 插件 `dsh-vscode-active-editor` 及 `test/active-editor-context.test.js` 中的 51 项断言；内置插件 vendor 测试已覆盖 Host-only 插件，并修正了文件链接测试在 Windows 跨盘符临时目录下的前置条件。
+
+**从 Marketplace 1.1.3 升级？** 1.1.x 系列包含四个版本的改动：
 
 - **1.1.7 · 模型目录与认证恢复**：兼容新版 DSH 模型目录；外部重启后刷新面板，可粘贴新链接重新认证。
 - **1.1.6 · 远程设置**：正确识别 Remote-SSH 的 DSH 地址，改进 401/403 提示，认证通常无需重启。
@@ -107,7 +113,7 @@
 
 ## 🚀 快速安装
 
-- **Marketplace**：在 VS Code 扩展市场搜索 **DeepSeek Harness for VSCode** 一键安装（[Marketplace 页面](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)）。
+- **Marketplace**：在 VS Code 扩展市场搜索 **DSH for VS Code** 一键安装（[Marketplace 页面](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)）。
 - **.vsix**：从 [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest) 下载 `deepseek-harness-vscode-<版本>.vsix`，然后：
 
   ```bash
@@ -140,13 +146,14 @@
 - **发送选中内容 / 拖放文件到 DSH 对话框**（自动安装配套插件 `dsh-drop-caret`）：把文件、文件夹、代码段以 `路径:行号` 引用精确插入对话框光标处——**从 VS Code 资源管理器拖拽直接引用源文件本身**（不产生副本）；从系统文件管理器拖入时浏览器无法取得真实路径，此时才回退为工作区 `.dsh-drop/` 下的内容快照。点击 DSH 对话中的外链在系统浏览器打开（配合 DSH 插件 `dsh-open-links`）。
 - **macOS 剪贴板快捷键修复（自动安装配套插件 `dsh-webview-clipboard`）**：修复 macOS 上面板内 ⌘C/⌘V/⌘X 失效的问题——DSH 页面以跨源 iframe 内嵌于 webview 时，浏览器的原生剪贴板默认动作不会发生。插件注入 DSH 页面后拦截这三个键并经 execCommand 显式执行。仅 macOS + 被内嵌时启用，其余环境行为不变。
 - **点击对话里的工作区文件/文件夹链接 → 在 VS Code 资源管理器中定位并打开（自动安装配套插件 `dsh-vscode-file-links`，v1.0.0 起）**：模型回答里的 `src/a.ts`、`docs/` 这类工作区相对路径链接，原本点击后会在 DSH 侧边栏打开；现在在面板内点击会改为在本窗口的**资源管理器**中定位并打开（文件同时打开编辑器，文件夹仅定位）。**前提**：目标必须位于当前 VS Code 打开的工作区内且真实存在——不满足时自动回落到原来的 DSH 侧边栏行为，绝不出现「点了没反应」。详见下文专节。
+- **VS Code 活动文件上下文**：扩展把当前活动编辑器中的文件、光标、选区与未保存缓冲区传给 DSH（详见下文）。
 
 ### 使用示例：发送选中内容到对话框
 
 拖拽 / 右键发送是 `dsh-drop-caret` 最常用的能力，操作如下：
 
 1. 在 VS Code 中**框选住代码块 / 文字块**；
-2. **右键**，点击 **「DeepSeek Harness: 发送选中内容到对话框」**：
+2. **右键**，点击 **「DeepSeek Harness: Send selection to chat」**：
 
    ![右键菜单：发送选中内容到对话框](media/send-selection-menu.png)
 3. 代码块所在行数的链接（`路径:起始行-结束行`）就会被发送到对话框，插入在当前光标位置：
@@ -155,6 +162,18 @@
 4. 在 DSH 里直接发送消息即可，模型可通过引用精确定位到代码块所在文件与行号。
 
 > 同样地，也可以把文件 / 文件夹从系统文件管理器或 VS Code 资源管理器**直接拖进**对话框，插入位置同样是拖放点对应的光标位置。
+
+### VS Code 活动文件上下文
+
+扩展会自动把 VS Code 当前活动文本编辑器的信息作为 DSH 上下文。每轮开始时（第一步），Host 插件 `dsh-vscode-active-editor` 会追加一条 `system-reminder`：
+
+- 文件名、绝对路径、相对工作区路径、语言、光标位置与选区范围；
+- 选中文本（最多 4000 字符）；
+- 未保存或未命名文件的当前缓冲区（最多 12000 字符；若存在选区则发送选中的片段），让模型看到磁盘上尚无的修改。
+
+普通未修改文件不会整篇粘贴，模型仍可按需用文件工具读取。上下文按 VS Code 窗口与工作区匹配，随活动文件、光标、选区或文档变化更新，并在下一轮开始时送入 DSH；相同快照不会重复发送（每 10 分钟刷新一次），子代理会话不会收到。首次启用时会自动安装内置插件 `dsh-vscode-active-editor`，请点一次面板顶部的「重启 dsh web」使其生效。
+
+设置 `dshPanel.activeEditorContext: false` 可关闭：扩展停止写状态文件，也不再安装该插件。
 
 ### 面板相关配置
 
@@ -172,6 +191,7 @@
 | `dshPanel.installClipboardPlugin` | `true` | 自动安装内置 `dsh-webview-clipboard` 插件（v0.3.0 起：跨平台把面板内 `navigator.clipboard.writeText` 经宿主中继写入剪贴板，修复复制按钮静默失效；并修复 macOS 面板内编辑快捷键）。怀疑影响 dsh web 启动时可关闭对比 |
 | `dshPanel.installOpenExternalPlugin` | `true` | 自动安装内置 `dsh-vscode-open-external` 插件（v1.1.0 起）：面板内 `window.open`（典型：DeepSeek 账号登录授权页）改在本机系统浏览器打开——Remote-WSL / Remote-SSH 下由你的 Windows 浏览器打开 |
 | `dshPanel.workspaceFileLinkAction` | `revealAndOpen` | 对话里工作区文件/文件夹链接的点击行为（v1.1.3 起同时覆盖 `button.fileLink` 与普通 `<a href>` 本地路径链接）：`revealAndOpen` 资源管理器定位并打开 / `revealOnly` 仅定位 / `off` 不接管（保持 DSH 侧边栏打开，也不安装配套插件） |
+| `dshPanel.activeEditorContext` | `true` | 是否通过内置 Host 插件 `dsh-vscode-active-editor` 把 VS Code 活动编辑器（文件、光标、选区、未保存缓冲区）自动作为上下文提供给 DSH；关闭时不写状态文件，也不安装该插件 |
 
 ### 点击对话里的文件/文件夹链接 → 在 VS Code 资源管理器中定位（v1.0.0 起）
 
@@ -275,9 +295,9 @@ Copilot 会话中途切到其他自定义模型问答、再切回 DSH 模型时�
 
 | 命令 | 作用 |
 | --- | --- |
-| `DeepSeek Harness: 重置 DSH 会话映射` | 清空「聊天 → DSH 会话」映射，下次提问创建全新 DSH 会话 |
-| `DeepSeek Harness: 检查 DSH 状态` | 查看 DSH 是否可达、模型提供方是否注册、当前模型配置 |
-| `DeepSeek Harness: 诊断 DSH 模型注册表` | 导出模型注册表诊断数据（排查用） |
+| `DeepSeek Harness: Reset DSH Session Mapping` | 清空「聊天 → DSH 会话」映射，下次提问创建全新 DSH 会话 |
+| `DeepSeek Harness: Check DSH Status` | 查看 DSH 是否可达、模型提供方是否注册、当前模型配置 |
+| `DeepSeek Harness: Diagnose DSH Model Registry` | 导出模型注册表诊断数据（排查用） |
 
 > 取消等待不会杀掉 DSH 任务：任务会继续在 DSH 中运行，可到面板查看。
 
@@ -342,7 +362,7 @@ DSH：用自己的一套 harness（记忆 / 技能 / AGENTS.md / 工具 / agent 
 
 ## 🌱 版本状态声明
 
-**1.0.0 起为正式版本；1.0.1 增加官网 Windows 桌面版支持；1.0.2 支持 Remote-SSH / Dev Containers；1.1.0 支持在远端面板里用本机浏览器完成 DeepSeek 账号登录；1.1.1 修复面板内复制按钮（宿主剪贴板中继）；1.1.2 支持桌面版自定义安装目录（如 E:\DSH）；1.1.3 配套插件防清理 + 文件链接 anchor 兜底**：忠实窗口（面板）与 Copilot 桥接两条能力线都已长期自用 + 回归测试覆盖，功能完整可用：
+**2.0.0 起增加 VS Code 活动文件上下文，并将英语作为项目和文档的主要语言；1.0.0 起为正式版本；1.0.1 增加官网 Windows 桌面版支持；1.0.2 支持 Remote-SSH / Dev Containers；1.1.0 支持在远端面板里用本机浏览器完成 DeepSeek 账号登录；1.1.1 修复面板内复制按钮（宿主剪贴板中继）；1.1.2 支持桌面版自定义安装目录（如 E:\DSH）；1.1.3 配套插件防清理 + 文件链接 anchor 兜底**：忠实窗口（面板）与 Copilot 桥接两条能力线都已长期自用 + 回归测试覆盖，功能完整可用：
 
 - 两条能力线：**忠实窗口**（把 DSH Web GUI 原样内嵌到侧边栏 / 编辑器标签页）与 **Copilot 桥接**（把 DSH 注册为 VS Code 聊天模型）——桥接仍在持续跟进 DeepSeek 模型与 dsh 版本演进，遇到不一致会在扩展内明确告警而不是静默降级；
 - 欢迎大家在不同操作系统（Windows / macOS / Linux，以及 Remote-SSH、WSL、Dev Containers 等远程场景）中测试使用；

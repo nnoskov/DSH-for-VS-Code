@@ -2,6 +2,17 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。完整提交历史见 [GitHub](https://github.com/nnoskov/DSH-for-VS-Code/commits/main)。
 
+## 2.0.0 — VS Code active editor context and English-first release
+
+This is a major release because the project's primary language and documentation surface changed: the manifest UI text, new code comments and tests are English, and `README.md` is now the primary English README with switchable Russian and Chinese versions.
+
+- **New bundled Host plugin `dsh-vscode-active-editor`**: on the first step of each turn it appends a `snapshot`-sourced `system-reminder` through the public `agent/pre-step` channel, providing the model with the active VS Code file name, absolute/relative path, language, cursor, selection and unsaved state. Subagent sessions receive no injection; an unchanged snapshot is not injected again (refreshed at most every 10 minutes).
+- **Live snapshots on the extension side**: on activation and whenever the active editor, cursor/selection, document or workspace changes, the extension writes `$DSH_HOME/vscode-active-editor/<pid>.json` after a debounce (one file per VS Code window); deactivation or disabling the setting removes it. The Host plugin matches windows by live PID and Session working directory so unrelated workspaces cannot leak context.
+- **Bounded context**: selected text is capped at 4000 characters; unsaved/untitled files carry at most 12000 characters of the current buffer (when there is a selection, only the selected fragment is sent). Ordinary clean files expose path metadata only; DSH file tools still read their contents on demand.
+- **New setting `dshPanel.activeEditorContext` (default `true`)**: when `false`, no state file is written and the plugin is not installed. After the first plugin installation, restart `dsh web` once as prompted.
+- **English-first manifest and documentation**: translated all `package.json` descriptions, enum descriptions and command titles to English; updated the language switchers so English `README.md` is primary while the full Russian (`README.ru.md`) and Chinese (`README.zh-CN.md`) versions remain one click away.
+- **Tests**: added `test/active-editor-context.test.js` (51 assertions: snapshot fields, truncation, untitled/unsaved files, state file write/cleanup, live-window matching, reminder rendering, pre-step injection/dedupe/skipping); `test/bundled-plugin-vendor.test.js` covers the new plugin and Host-only packages. Also fixed the precondition assertion in `test/workspace-file-link.test.js` for cross-drive Windows temp directories.
+
 ## 1.1.8 —— Copilot 桥接视觉输入与失效会话恢复
 
 - 桥接声明并支持图片输入：当前用户消息中的 PNG/JPEG/WebP/GIF 会作为 DSH prompt 的 image part 转发；仅图片提问用 `[图片]` 占位，图片内容哈希纳入重复投递去重签名。旧版 DSH 拒绝图片时自动回退为纯文本并提示，不阻断对话。

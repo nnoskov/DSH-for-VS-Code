@@ -174,7 +174,8 @@ vscodeStub.workspace.workspaceFolders = [{ uri: fileUri(REPO) }];
   ok((await I.resolveWorkspaceTarget('extension.js#L120')) !== null, '带 #L120 后缀回退命中');
   ok((await I.resolveWorkspaceTarget('no/such/file.xyz')) === null, '不存在 → null（插件会回放到 DSH 侧边栏）');
   const escapeRel = path.relative(REPO, outsideProbe);
-  ok(escapeRel.startsWith('..'), '（前置检查）探针文件确实在工作区之外');
+  // On Windows path.relative returns an absolute path when the two paths are on different drives.
+  ok(escapeRel.startsWith('..') || path.isAbsolute(escapeRel), '(precondition) the probe file is outside the workspace');
   ok((await I.resolveWorkspaceTarget(escapeRel)) === null, '../ 越界即使文件真实存在也不接管（前提：须在工作区内）');
   ok((await I.resolveWorkspaceTarget(outsideProbe)) === null, '工作区外的绝对路径同样不接管');
   ok((await I.resolveWorkspaceTarget('')) === null, '空路径 → null');

@@ -1,369 +1,385 @@
-# DeepSeek Harness for VS Code
+# DSH for VS Code
 
-[简体中文](https://github.com/nnoskov/DSH-for-VS-Code/blob/main/README.zh-CN.md) · **Русский**
+**English** · [Русский](https://github.com/nnoskov/DSH-for-VS-Code/blob/main/README.ru.md) · [简体中文](https://github.com/nnoskov/DSH-for-VS-Code/blob/main/README.zh-CN.md)
 
-Расширение VS Code без внешних зависимостей, которое подключает **DeepSeek Harness (DSH)** к VS Code в двух режимах:
+A zero-dependency VS Code extension that connects **DeepSeek Harness (DSH)** to VS Code in two modes:
 
-1. **Оригинальное окно**: встраивает веб-интерфейс DSH без изменений в боковую панель VS Code / дополнительную боковую панель / вкладку редактора, автоматически обнаруживает и запускает службу DSH — без внедрения скриптов, без изменения интерфейса и без перехвата взаимодействия; это не мешает любым вашим доработкам DSH: организации страниц, подключению сторонних плагинов и т. п.;
-2. **Мост Copilot (с v0.7.13)**: регистрирует DSH как чат-модель VS Code — в селекторе моделей появляются **модели DeepSeek Harness**: `DSH (DeepSeek Harness)` использует модель по умолчанию из настроек DSH, а остальные пункты жёстко соответствуют актуальным официальным моделям DeepSeek (их названия обновляются вместе с версиями моделей DeepSeek). Выберите нужный пункт, чтобы решать задачи в Copilot Chat с помощью мощной оркестрации задач и вызова инструментов DSH.
+1. **Original window**: embeds the DSH web interface unchanged in the VS Code sidebar / secondary sidebar / editor tab, automatically detects and starts the DSH service — without script injection, UI modification, or interaction interception. It does not interfere with any of your DSH customizations: page organization, third-party plugin setup, and so on.
+2. **Copilot bridge (since v0.7.13)**: registers DSH as a VS Code chat model — **DeepSeek Harness models** appear in the model picker: `DSH (DeepSeek Harness)` uses the default model from DSH settings, while the other items map strictly to current official DeepSeek models (their names are updated with DeepSeek model releases). Select an item to solve tasks in Copilot Chat using DSH's powerful task orchestration and tool calling.
 
-> **Мост Copilot не влияет на режим «Оригинальное окно»** — это лишь расширение возможностей для удобного программирования; если вы не выбираете эти модели, всё работает точно так же, как без моста.
+> **The Copilot bridge does not affect the Original window mode** — it only adds a convenient coding option; if you do not select these models, everything works exactly as it does without the bridge.
 
-Если расширение вам нравится, поставьте звезду репозиторию [DSH-for-VS-Code](https://github.com/nnoskov/DSH-for-VS-Code).
+If you like this extension, please star the [DSH-for-VS-Code](https://github.com/nnoskov/DSH-for-VS-Code) repository.
 
-> **Совместимость версий**: начиная с **v0.8.34** это расширение поддерживает **dsh v0.1.2-rc.1 и новее** — автоматически выполняет появившуюся в этой версии аутентификацию в браузере для веб-интерфейса (управляемый расширением прокси аутентификации: панель и мост Copilot работают без входа и без лишних действий, подробнее в разделе «Аутентификация dsh web в браузере»); при этом сохраняется **обратная совместимость** со старыми версиями dsh без аутентификации (определение параметров запуска, автоматический откат между старым и новым форматами RPC-эндпоинтов). Начиная с **1.0.0** также поддерживается канал событий ответов **dsh 0.2.x** (`assistant/message`; старый `assistant/chunk` остаётся совместимым), и используются актуальные модели DeepSeek (`deepseek-flash` = V4.1-Flash, `deepseek-v4-pro`).
+> **Version compatibility**: starting with **v0.8.34**, this extension supports **dsh v0.1.2-rc.1 and newer** — it automatically handles the web browser authentication introduced in that version (an extension-managed authentication proxy lets the panel and Copilot bridge work without sign-in or extra steps; see “dsh web browser authentication” below). It also remains **backward-compatible** with older dsh versions without authentication (launch-argument detection and automatic fallback between old and new RPC endpoint formats). Starting with **1.0.0**, the **dsh 0.2.x** answer event channel is supported too (`assistant/message`; the old `assistant/chunk` remains compatible), and current DeepSeek models are used (`deepseek-flash` = V4.1-Flash, `deepseek-v4-pro`).
 
-## 🆕 Новые возможности последних версий
+## 🆕 What's new in recent versions
 
-**Обновляетесь с Marketplace 1.1.3?** Этот выпуск включает изменения четырёх версий:
+### v2.0.0 — VS Code active editor context and English-first project
 
-- **1.1.7 · Каталог моделей и восстановление аутентификации**: совместимость с новым каталогом моделей DSH; после внешней перезагрузки панель обновляется и позволяет вставить новую ссылку для повторной аутентификации.
-- **1.1.6 · Удалённые настройки**: корректно определяется адрес DSH в Remote-SSH, улучшены сообщения 401/403; обычно для аутентификации не требуется перезапуск.
-- **1.1.5 · Совместимость панели**: исправлена ошибка `403 forbidden` при открытии DSH 0.3.0-rc.1 в боковой панели или на вкладке VS Code.
-- **1.1.4 · Обратная запись Copilot**: исправлена ошибка, из-за которой Copilot Chat сообщал об ошибке при чтении истории, хотя DSH уже сгенерировал ответ.
+- **Active VS Code editor context**: the extension automatically sends DSH a bounded snapshot of the active editor — file, absolute and relative path, language, cursor, selection and unsaved/untitled buffer — on the first step of a turn when it changed. See “VS Code active editor context” below.
+- **English-first project**: `package.json` setting descriptions, enum descriptions and command titles are now English; the primary README is English, with full Russian and Chinese versions available from the language switcher. New comments, tests and changelog entries are written in English.
+- **New plugin and tests**: the bundled Host plugin `dsh-vscode-active-editor` was added with 51 assertions in `test/active-editor-context.test.js`; the bundled-plugin vendor tests cover Host-only plugins, and a cross-drive Windows precondition in the file-link test was fixed.
 
-### v1.1.7 — Совместимость с каталогом моделей и восстановление аутентификации панели
+**Upgrading from Marketplace 1.1.3?** The 1.1.x series includes changes from four versions:
 
-- Поддержан новый интерфейс каталога моделей DSH с сохранением отката к старой версии; существующие варианты моделей не изменены.
-- Если DSH по тому же адресу был перезапущен извне, обновление панели предложит использовать новую ссылку аутентификации; перехватывать перезапуск через VS Code не требуется.
+- **1.1.7 · Model catalog and authentication recovery**: compatibility with the new DSH model catalog; after an external restart, the panel refreshes and lets you paste a new link for re-authentication.
+- **1.1.6 · Remote settings**: the DSH address is now resolved correctly in Remote-SSH, and 401/403 messages are clearer; authentication usually no longer requires a restart.
+- **1.1.5 · Panel compatibility**: fixed the `403 forbidden` error when opening DSH 0.3.0-rc.1 in a VS Code sidebar or tab.
+- **1.1.4 · Copilot write-back**: fixed an error where Copilot Chat reported a history-reading failure even though DSH had already generated the answer.
 
-### v1.1.6 — Удалённые настройки и диагностика аутентификации панели
+### v1.1.7 — Model catalog compatibility and panel authentication recovery
 
-- В сценариях Remote-SSH и других подобных приоритет отдаётся правильному удалённому `dshPanel.url`; переопределения рабочей области и отдельная настройка порта запуска сохранены (Issue #37).
-- Для внешнего DSH предпочтительна аутентификация вставкой ссылки запуска — без перезапуска; loopback-ссылка аутентификации из конфигурации и адрес подключения обрабатываются раздельно (Issue #30).
-- Проблемы с 401/403 больше не остаются неразрешимыми из-за зависших запросов аутентификации или отсутствия подсказок; удалённая панель предлагает проверить проброс приватного loopback-порта и не ослабляет проверки источника на стороне вышестоящего сервера (Issue #35).
+- Added support for the new DSH model catalog interface with fallback to the old version; existing model choices are unchanged.
+- If DSH at the same address was restarted externally, refreshing the panel offers the new authentication link; no restart interception through VS Code is needed.
 
-### v1.1.5 — Исправление ошибки forbidden в панели DSH 0.3.0 (Issue #40)
+### v1.1.6 — Remote settings and panel authentication diagnostics
 
-- Исправлена ошибка: DSH 0.3.0-rc.1 возвращал `403 forbidden` на главную страницу панели, когда управляемый прокси аутентификации получал заголовок кросс-сайтовой навигации iframe VS Code.
-- Исключение делается только для навигации iframe корневой страницы с высокоэнтропийным случайным capability-токеном расширения; для остальных запросов кросс-сайтовые заголовки и Origin не удаляются, проверки безопасности DSH сохраняются.
+- In Remote-SSH and similar scenarios, the correct remote `dshPanel.url` is now preferred; workspace overrides and the separate launch-port setting are preserved (Issue #37).
+- For an external DSH, authenticating by pasting the launch link — without restarting — is now preferred; a loopback authentication link in the configuration and the connection address are handled separately (Issue #30).
+- 401/403 problems no longer remain unresolved because of hanging authentication requests or missing hints; the remote panel suggests checking the private loopback port forward and does not weaken origin checks on the upstream server (Issue #35).
 
-### v1.1.4 — Исправление опроса истории мостом Copilot (Issue #39)
+### v1.1.5 — Fix for forbidden errors in the DSH 0.3.0 panel (Issue #40)
 
-- Исправлена ошибка, из-за которой при новом тексте ошибки DSH `session history cut X exceeds N` расширение не распознавало курсор и ошибочно откатывалось к старому интерфейсу, в результате чего Copilot Chat после отправки задачи не мог прочитать результат; совместимость со старым `past cursor N` при этом сохранена.
-- Регрессионные тесты напрямую вызывают production-функцию опроса истории расширения и покрывают новые и старые сообщения курсора, а также откат к старому интерфейсу.
+- Fixed an error where DSH 0.3.0-rc.1 returned `403 forbidden` for the panel's main page when the managed authentication proxy received the cross-site navigation header of the VS Code iframe.
+- The exception applies only to top-level iframe navigation carrying the extension's high-entropy random capability token; other requests keep their cross-site headers and Origin untouched, and DSH security checks remain in place.
 
-### v1.1.3 — Защита сопутствующих плагинов от удаления (Issue #31) + резервная обработка файловых ссылок-якорей (Issue #32, 2026-11)
+### v1.1.4 — Fix for Copilot bridge history polling (Issue #39)
 
-- **Сопутствующие плагины больше не исчезают незаметно после команды `dsh plugin` (Issue #31)**: расширение записывает в `node_modules` профиля три сопутствующих плагина (`dsh-webview-clipboard` / `dsh-vscode-file-links` / `dsh-vscode-open-external`), но раньше они не были указаны в `dependencies` профиля. Из-за этого `pnpm` (используемый командами `dsh plugin add/install`) мог счесть их лишними и переместить в `node_modules/.ignored` — тогда при запуске dsh эти bundle молча пропускались, и переход по файловым ссылкам, передача буфера обмена и перенаправление `window.open` тихо переставали работать. Теперь:
-  - плагины дополнительно записываются в `profiles/web/vendor/<name>`, а в `package.json` профиля объявляется зависимость `"<name>": "file:./vendor/<name>"`, поэтому pnpm сохраняет их как обычные зависимости;
-  - при каждой подготовке панели по-прежнему проверяются обе копии — `node_modules` и `vendor`; если какой-либо из них нет или версия не совпадает, они автоматически пересоздаются (самовосстановление);
-  - если выполнялась установка/восстановление, а dsh уже запущен, появляется подсказка нажать «Перезапустить dsh web» — молчаливой деградации больше нет.
-- **Резервная обработка файловых ссылок-якорей (Issue #32)**: встроенный плагин `dsh-vscode-file-links` обновлён до 0.2.0 — помимо существующей кнопки `button.fileLink` он теперь перехватывает и обычные ссылки `<a href>` на **локальные пути** (относительные пути, `./` и абсолютные пути с буквой диска). Внешние ссылки, `#якоря`, а также схемы `mailto:` / `file:` / `javascript:` и т. п. не перехватываются; если хост отказывает (путь вне рабочей области), воспроизводится исходный клик — поведение остаётся прежним.
-- **Проверка**: число утверждений в `file-link-client-sim` увеличено с 27 до 36 (перехват якорных ссылок, игнорирование внешних ссылок/якорей/схем, модификаторы, воспроизведение исходного клика, абсолютные пути с буквой диска); добавлены 33 утверждения в `bundled-plugin-vendor` (запись обеих копий в vendor и node_modules, объявление зависимости `file:`, самовосстановление после пропажи `node_modules`/`vendor`); число утверждений в `workspace-file-link` увеличено с 74 до 78. Все 17 наборов тестов проходят.
-- **Примечание**: указанная в Issue #32 первопричина «DSH не отображает `button.fileLink`, если путь содержит разделители» не воспроизводится ни на DSH 0.2.2-rc.1, ни на DSH 0.2.2-rc.4 (ссылки отображаются нормально, плагин и хост корректно разбирают пути с разделителями). Вероятнее всего, этот отчёт связан с удалением сопутствующих плагинов из #31. Резервная обработка якорных ссылок в версии 0.2.0 вместе с защитой от удаления из #31 закрывает обе категории сбоев.
+- Fixed an error where, with the new DSH error text `session history cut X exceeds N`, the extension did not recognize the cursor and wrongly fell back to the legacy interface, leaving Copilot Chat unable to read the result after sending a task. Compatibility with the old `past cursor N` is preserved.
+- Regression tests call the extension's production history-polling function directly and cover both new and old cursor messages as well as fallback to the legacy interface.
 
-### v1.1.2 — Исправлено распознавание десктопной версии в пользовательском каталоге (Issue #29, 2026-11)
+### v1.1.3 — Protection against companion plugin removal (Issue #31) + anchor-link fallback (Issue #32, 2026-11)
 
-- **Симптом**: если официальная десктопная версия для Windows установлена не в стандартный каталог (например, `E:\DSH`), панель сообщает «DeepSeek Harness не обнаружен… установка отменена», и расширение не находит встроенный CLI десктопной версии.
-- **Первопричина**: детектор искал по данным (`/d`) в `reg query … /s /f "DeepSeek Harness" /d` и получал только строки значений, в которых **совпали данные**. В пути установки по умолчанию есть «DeepSeek Harness», поэтому строка `InstallLocation` попадала в вывод и значение находилось. В пользовательском каталоге `E:\DSH` данные `InstallLocation` не содержат названия продукта, и эта строка вообще не выводилась, а старая реализация искала в выводе только строку `InstallLocation`. Поэтому ошибка не проявлялась на пути по умолчанию.
-- **Исправление**: сначала через `/f … /d` находятся совпавшие **подразделы** реестра, затем для каждого подраздела выполняется `reg query <подраздел>`, чтобы прочитать **все значения** и взять `InstallLocation`. Теперь путь не обязан содержать название продукта. Если `InstallLocation` отсутствует, каталог определяется по пути к исполняемому файлу из `DisplayIcon` / `UninstallString`; прежний разбор напрямую из результата поиска сохранён как запасной вариант. Переменные вроде `%ProgramFiles%` в строках `REG_EXPAND_SZ` раскрываются заранее.
-- **Проверка**: тест `desktop-app-support` вырос с 37 до 62 утверждений (новый сценарий с пользовательским каталогом, разбор подраздела, имя подраздела с пробелами, запасные варианты DisplayIcon/UninstallString, раскрытие переменных окружения, срабатывание внедряемого probe); дополнительно воспроизведено вручную: создана поддельная запись удаления, где в каталоге установки нет имени продукта — старая логика его не находила, новая находит верно.
+- **Companion plugins no longer disappear silently after `dsh plugin` commands (Issue #31)**: the extension writes three companion plugins (`dsh-webview-clipboard` / `dsh-vscode-file-links` / `dsh-vscode-open-external`) into the profile's `node_modules`, but they were previously missing from the profile's `dependencies`. As a result, `pnpm` (used by `dsh plugin add/install`) could treat them as extraneous and move them to `node_modules/.ignored` — when dsh started, those bundles were skipped silently, and file-link navigation, clipboard forwarding and `window.open` redirection quietly stopped working. Now:
+  - the plugins are also written to `profiles/web/vendor/<name>`, and the profile's `package.json` declares `"<name>": "file:./vendor/<name>"`, so pnpm keeps them as regular dependencies;
+  - every panel preparation still checks both copies — `node_modules` and `vendor`; if either is missing or has a different version, it is recreated automatically (self-healing);
+  - if an install or repair happened while dsh was already running, a hint asks you to click “Restart dsh web” — no more silent degradation.
+- **Fallback handling for anchor file links (Issue #32)**: the bundled `dsh-vscode-file-links` plugin was updated to 0.2.0 — in addition to the existing `button.fileLink` button, it now intercepts ordinary `<a href>` links to **local paths** (relative paths, `./`, and absolute paths with a drive letter). External links, `#anchors`, and `mailto:` / `file:` / `javascript:` schemes are not intercepted; if the host rejects the target (a path outside the workspace), the original click is replayed — behavior stays as before.
+- **Verification**: assertions in `file-link-client-sim` grew from 27 to 36 (anchor link interception, ignoring external links/anchors/schemes, modifiers, original-click replay, absolute paths with drive letters); 33 assertions were added to `bundled-plugin-vendor` (writing both copies to vendor and node_modules, declaring the `file:` dependency, self-healing after `node_modules`/`vendor` loss); assertions in `workspace-file-link` grew from 74 to 78. All 17 test suites pass.
+- **Note**: the root cause claimed in Issue #32 — “DSH does not render `button.fileLink` when the path contains separators” — reproduces neither on DSH 0.2.2-rc.1 nor on DSH 0.2.2-rc.4 (links render normally, and the plugin and host both parse paths with separators correctly). Most likely that report was related to companion plugin removal from #31. The anchor-link fallback in 0.2.0 together with the deletion protection from #31 covers both failure categories.
 
-### v1.1.1 — Исправлена неработающая кнопка «Копировать» в панели (Issue #28, 2026-11)
+### v1.1.2 — Fixed desktop app detection in a custom directory (Issue #29, 2026-11)
 
-- **Первопричина (на уровне VS Code)**: панель встраивает DSH в webview как кросс-источниковый iframe, а обработчик разрешений Electron в VS Code разрешает `clipboard-read` / `clipboard-sanitized-write` только для запросов, у которых `requestingUrl` начинается с `vscode-webview://`. Источник iframe — `http://127.0.0.1:<port>`, поэтому `navigator.clipboard.writeText()` отклоняется (`Write permission denied`). Атрибут `allow="clipboard-read; clipboard-write"` на iframe лишь делегирует политику разрешений (Permissions Policy) и не действует на этот обработчик (upstream-проблема microsoft/vscode#182642 всё ещё открыта).
-- **Почему «нажимаешь — ничего не происходит»**: инструмент копирования в интерфейсе DSH переходит к запасному варианту `textarea + execCommand('copy')` только если `navigator.clipboard.writeText` **отсутствует**; если `writeText()` существует, но отклоняется, он просто возвращает false — без ошибки и без смены значка, поэтому кнопка вообще не подаёт никаких сигналов.
-- **Исправление: передача буфера обмена через хост**. Встроенный плагин `dsh-webview-clipboard` (v0.3.0) после рукопожатия с хостом обёртывает `navigator.clipboard.writeText`: текст через webview передаётся хосту расширения, который записывает его вызовом `vscode.env.clipboard.writeText()` — в обход ограничений обработчика разрешений Electron. **В Remote-WSL / Remote-SSH запись идёт именно в буфер обмена клиента (Windows)**; результат возвращается тем же путём, и у кнопки копирования снова появляется подтверждение ✓. Если канал связи с хостом недоступен (старая версия расширения / тайм-аут), автоматически используется нативная реализация; без рукопожатия (в обычном браузере) поведение вообще не меняется.
-- Сохранено существующее исправление сочетаний `⌘C/⌘V/⌘X` в macOS; плагин теперь поставляется как настоящий файл в составе расширения (больше не создаётся из шаблонного литерала).
-- Параметр не изменился: `dshPanel.installClipboardPlugin` (по умолчанию `true`).
+- **Symptom**: if the official Windows desktop app is installed in a non-standard directory (for example, `E:\DSH`), the panel reports “DeepSeek Harness not detected… installation canceled” and the extension cannot find the desktop app's bundled CLI.
+- **Root cause**: the detector searched by data (`/d`) in `reg query … /s /f "DeepSeek Harness" /d` and received only value rows in which the **data matched**. The default install path contains “DeepSeek Harness”, so the `InstallLocation` row appeared in the output and its value was found. With the custom directory `E:\DSH`, the `InstallLocation` data does not contain the product name, so that row was not printed at all, while the old implementation looked only for the `InstallLocation` line in the output. That is why the bug did not appear on the default path.
+- **Fix**: first, matching registry **subkeys** are found through `/f … /d`, then `reg query <subkey>` is run for each subkey to read **all values** and take `InstallLocation`. The path no longer has to contain the product name. If `InstallLocation` is missing, the directory is derived from the executable path in `DisplayIcon` / `UninstallString`; the previous parsing of the search output directly is kept as a fallback. Variables such as `%ProgramFiles%` in `REG_EXPAND_SZ` strings are expanded beforehand.
+- **Verification**: the `desktop-app-support` test grew from 37 to 62 assertions (a new custom-directory scenario, subkey parsing, a subkey name with spaces, DisplayIcon/UninstallString fallbacks, environment variable expansion, and firing of the injected probe); additionally verified manually with a fake uninstall entry whose install directory does not contain the product name — the old logic did not find it, while the new logic does.
 
-### v1.1.0 — Вход в аккаунт DeepSeek из Remote-WSL / Remote-SSH (страница авторизации открывается в локальном браузере, 2026-10)
+### v1.1.1 — Fixed the non-working “Copy” button in the panel (Issue #28, 2026-11)
 
-- **Исправление: в удалённом окне нажатие «Войти» ничего не делало**. Вход в аккаунт в DSH выполняется через `BrowserLogin` на странице: сначала `window.open('about:blank')` заранее открывает вкладку, а после получения ссылки авторизации эта вкладка перенаправляется на неё. Но панель встраивает DSH в VS Code webview как кросс-источниковый iframe, а webview **не разрешает открывать новые окна** (`window.open` возвращает null); при этом в удалённой среде WSL / Remote-SSH нет графического браузера для запасного варианта — поэтому процесс входа застревал на сообщении «Новая страница не открылась автоматически?».
-- Теперь встроенный плагин **`dsh-vscode-open-external`** перехватывает `window.open` для страниц панели: для предварительно открытого `about:blank` он возвращает управляемый объект-заглушку, который можно перенаправить; когда DSH перенаправляет его на ссылку авторизации через `location.replace(...)`, ссылка через webview передаётся хосту расширения, который вызывает `vscode.env.openExternal` и открывает страницу авторизации в браузере по умолчанию **клиентской машины** (в сценариях WSL/Remote — на вашей локальной машине с Windows). Адрес возврата после входа — loopback-адрес машины, где запущен DSH; из Windows он доступен через проброс localhost в WSL, и после завершения входа панель автоматически обновляется до состояния «Вы вошли».
-- **Передаются только ссылки http/https** (с проверкой длины), и перехват включается **только после рукопожатия с хостом** — в обычном браузере и других хостах поведение не меняется; для `file`, `javascript:` и других схем используется нативное поведение.
-- Параметр: `dshPanel.installOpenExternalPlugin` (по умолчанию `true`, добавлен в v1.1.0; при отключении возвращается старое поведение).
-- Ручной запасной вариант (работает в любой версии): «Скопировать ссылку для входа» в диалоге входа — скопируйте ссылку авторизации и откройте её в браузере Windows; вход так тоже завершится.
+- **Root cause (at the VS Code level)**: the panel embeds DSH in a webview as a cross-origin iframe, and VS Code's Electron permission handler allows `clipboard-read` / `clipboard-sanitized-write` only for requests whose `requestingUrl` starts with `vscode-webview://`. The iframe origin is `http://127.0.0.1:<port>`, so `navigator.clipboard.writeText()` rejects (`Write permission denied`). The iframe's `allow="clipboard-read; clipboard-write"` attribute only delegates the Permissions Policy and has no effect on that handler (upstream issue microsoft/vscode#182642 is still open).
+- **Why clicking does nothing**: the copy tool in the DSH UI falls back to a `textarea + execCommand('copy')` path only when `navigator.clipboard.writeText` is **absent**; if `writeText()` exists but rejects, it simply returns false — with no error and no icon change, so the button gives no signal at all.
+- **Fix: clipboard forwarding through the host**. After handshaking with the host, the bundled `dsh-webview-clipboard` plugin (v0.3.0) wraps `navigator.clipboard.writeText`: the text is sent through the webview to the extension host, which writes it via `vscode.env.clipboard.writeText()` — bypassing the Electron permission handler restrictions. **In Remote-WSL / Remote-SSH, this writes to the client's (Windows) clipboard**; the result comes back the same way, and the copy button shows its check mark ✓ again. If the host channel is unavailable (old extension version / timeout), the native implementation is used automatically; without a handshake (in a regular browser), behavior does not change at all.
+- The existing fix for `⌘C/⌘V/⌘X` on macOS is preserved; the plugin is now shipped as a real file inside the extension (no longer generated from a template literal).
+- The setting is unchanged: `dshPanel.installClipboardPlugin` (default `true`).
 
-### v1.0.2 — Поддержка Remote-SSH / Dev Containers (2026-10)
+### v1.1.0 — DeepSeek account sign-in from Remote-WSL / Remote-SSH (the authorization page opens in a local browser, 2026-10)
 
-- **Настоящая удалённая панель больше не получает 401 (исправляет Issue #24)**: раньше `isLocalLoopbackTarget()` отключала управляемый прокси аутентификации всегда, когда `remoteName` отличался от `wsl`, поэтому в удалённом окне dsh уже был запущен, но панель показывала лишь «Не удаётся подключиться к DeepSeek Harness». Теперь расширение определяет доступность прокси по тому, является ли `dshPanel.url` loopback-адресом (расширение объявляет `extensionKind: workspace`, а в настоящем удалённом режиме хост расширения и dsh и так на одной машине). В настоящем удалённом режиме:
-  - прокси по-прежнему работает на случайном loopback-порту сервера; адрес панели через `vscode.env.asExternalUri` пробрасывается на клиент и затем загружается (при первом запросе достаточно разрешить проброс порта);
-  - вызовы `/api` **моста Copilot** тоже идут через прокси и больше не дают 401;
-  - **«Открыть в браузере»** также использует проброс: открывается DSH на сервере, а не `127.0.0.1:3080` на локальной машине клиента.
-- **Усиление безопасности**: в удалённом режиме прокси пропускает анонимные запросы только с Host, равным authority, который расширение пробросило клиенту (все остальные получают 403); собственные запросы расширения несут одноразовый случайный ключ в заголовке `x-dsh-proxy-key`. Добавлена настройка `dshPanel.remoteAuthProxy` (по умолчанию `true`) — на многопользовательском общем сервере её рекомендуется отключить; тогда панель вернётся к прежней подсказке о прохождении браузерной аутентификации.
-- **Понятная страница ошибки**: если `asExternalUri` завершается неудачей (проброс порта отключён или отклонён), панель прямо объясняет причину, а не показывает белый экран.
-- **Ограничения**: сценарии вроде Codespaces / Remote Tunnels с пробросом на публичное HTTPS-имя пока не поддержаны (защитный контур `/api` в dsh принимает только loopback authority); в настоящем удалённом режиме изоляция origin вкладок и боковой панели может деградировать до same-origin (стратегия «одно активное представление» по-прежнему действует).
+- **Fix: clicking “Sign in” in a remote window did nothing**. Sign-in on the DSH page is handled by `BrowserLogin`: first `window.open('about:blank')` opens a tab in advance, and once the authorization link arrives the tab is redirected to it. But the panel embeds DSH in a VS Code webview as a cross-origin iframe, and webviews **do not allow new windows** (`window.open` returns null); in a remote WSL / Remote-SSH environment there is no graphical browser for the fallback either — so sign-in got stuck on the message “New page did not open automatically?”.
+- The bundled plugin **`dsh-vscode-open-external`** now intercepts `window.open` on panel pages: for a pre-opened `about:blank` it returns a controllable stub object that can be redirected; when DSH redirects it to the authorization link with `location.replace(...)`, the link is passed through the webview to the extension host, which calls `vscode.env.openExternal` and opens the authorization page in the default browser of the **client machine** (in WSL/Remote scenarios, your local Windows machine). The return address after sign-in is a loopback address on the machine running DSH; from Windows it is reachable through WSL's localhost forwarding, and once sign-in finishes the panel automatically refreshes to the signed-in state.
+- **Only http/https links are forwarded** (with a length check), and interception is enabled **only after handshaking with the host** — behavior in a regular browser or other hosts does not change; `file`, `javascript:` and other schemes use native behavior.
+- Setting: `dshPanel.installOpenExternalPlugin` (default `true`, added in v1.1.0; disabling restores the old behavior).
+- Manual fallback that works in any version: “Copy sign-in link” in the sign-in dialog — copy the authorization link and open it in the Windows browser; sign-in will complete that way too.
 
-### v1.0.1 — Поддержка официальной десктопной версии для Windows (2026-10)
+### v1.0.2 — Remote-SSH / Dev Containers support (2026-10)
 
-- **Десктопная версия работает сразу после установки**: загруженная с официального сайта Windows-версия содержит runtime dsh внутри Electron `app.asar`, а `dsh` отсутствует в PATH; npm у пользователя обычно тоже нет, поэтому старая версия принимала установленный десктоп за «не установленный». Теперь расширение автоматически обнаруживает:
-  - **Место установки**: приоритет у `InstallLocation` из записи удаления в реестре (поддерживаются HKCU/HKLM, т. е. установка для пользователя и для машины), запасной вариант — стандартные каталоги вроде `%LOCALAPPDATA%\Programs\DeepSeek Harness`;
-  - **Способ запуска**: `<каталог установки>\resources\runtime\cli\bin\dsh.cmd web …` — **PATH / npm / Node не нужны** (в десктопной версии свой Electron runtime); запускается тот же профиль `web`, и сопутствующие плагины и управляемый прокси аутентификации работают как прежде;
-  - **Приоритет**: `dshPanel.dshCommand` (или `dsh` из PATH) → встроенный CLI десктопной версии → `npx`.
-- **Связь с десктопным приложением**: собственный бэкенд десктопного приложения жёстко закреплён на `127.0.0.1:19387` + зарезервированный профиль `desktop` с браузерной аутентификацией (токен передаётся только через Electron IPC, снаружи его нельзя использовать повторно), поэтому панель **не перехватывает** его, а запускает отдельный экземпляр web с тем же `~/.dsh`: **сессии и учётные данные общие, плагины и настройки интерфейса у каждого свои** (одну и ту же сессию видно и в приложении, и в панели VS Code).
-- В странице ошибки «не установлено» и в подсказке о сбое установки через npm добавлен этот путь для десктопной версии, а также способ указать путь через `dshPanel.dshCommand`.
+- **A truly remote panel no longer gets 401 (fixes Issue #24)**: previously `isLocalLoopbackTarget()` disabled the managed authentication proxy whenever `remoteName` was not `wsl`, so in a remote window dsh was already running but the panel only showed “Unable to connect to DeepSeek Harness”. Now the extension decides whether the proxy is available based on whether `dshPanel.url` is a loopback address (the extension declares `extensionKind: workspace`, and in a true remote mode the extension host and dsh are on the same machine anyway). In true remote mode:
+  - the proxy still runs on a random server loopback port; the panel address is forwarded to the client through `vscode.env.asExternalUri` and loaded there (you only need to allow the port forward on first request);
+  - **Copilot bridge** `/api` calls also go through the proxy and no longer return 401;
+  - **“Open in Browser”** also uses forwarding: it opens DSH on the server, not `127.0.0.1:3080` on the local client machine.
+- **Security hardening**: in remote mode the proxy admits anonymous requests only when the Host equals the authority the extension forwarded to the client (all others get 403); the extension's own requests carry a one-time random key in a header. The `dshPanel.remoteAuthProxy` setting was added (default `true`) — on a shared multi-user server it is recommended to turn it off; the panel then returns to the previous browser-authentication prompt.
+- **Clear error page**: if `asExternalUri` fails (port forwarding disabled or denied), the panel explains the cause instead of showing a blank screen.
+- **Limitations**: scenarios such as Codespaces / Remote Tunnels with forwarding to a public HTTPS name are not supported yet (dsh's `/api` trust boundary accepts loopback authority only); in true remote mode, origin isolation between the tab and sidebar may degrade to same-origin (the “single active view” strategy still applies).
 
-> Полные списки изменений обеих версий (включая детали тестов и проверок) см. в [CHANGELOG.md](./CHANGELOG.md).
+### v1.0.1 — Official Windows desktop app support (2026-10)
 
-## 🙏 Благодарности
+- **The desktop app works right after installation**: the Windows version downloaded from the official site includes the dsh runtime inside Electron's `app.asar`, and `dsh` is absent from PATH; users usually do not have npm either, so the older extension treated an installed desktop app as “not installed”. Now the extension automatically detects it:
+  - **Install location**: `InstallLocation` from the registry Uninstall entry is preferred (HKCU/HKLM are supported, i.e. per-user and per-machine installs), with standard directories such as `%LOCALAPPDATA%\Programs\DeepSeek Harness` as a fallback;
+  - **Launch method**: `<install dir>\resources\runtime\cli\bin\dsh.cmd web …` — **no PATH / npm / Node needed** (the desktop app has its own Electron runtime); the same `web` profile is used, and companion plugins and the managed authentication proxy work as before;
+  - **Priority**: `dshPanel.dshCommand` (or `dsh` from PATH) → the desktop app's bundled CLI → `npx`.
+- **Relationship with the desktop application**: the desktop app's own backend is pinned to `127.0.0.1:19387` with a reserved `desktop` profile and browser authentication (the token is passed only via Electron IPC and cannot be reused from outside), so the panel **does not take over** that instance; instead it starts a separate web instance using the same `~/.dsh`: **sessions and credentials are shared, plugins and UI settings are independent** (the same session is visible in both the app and the VS Code panel).
+- The “not installed” error page and the npm installation failure hint now mention this desktop-app path and how to set a path via `dshPanel.dshCommand`.
 
-- [Pelapis](https://github.com/Pelapis) — внёс исправление горячих клавиш буфера обмена в панели macOS и помог сократить область его действия (встроенный плагин `dsh-webview-clipboard`, PR #11, #14).
-- [curtainsmall](https://github.com/curtainsmall) — исправил размытие всей страницы при нецелочисленном масштабировании iframe панели (переход на CSS zoom, PR #10).
-- [anupamme](https://github.com/anupamme) — указал на риск инъекции через настройки рабочей области, что способствовало усилению безопасности вызовов дочерних процессов (PR #12).
+> For the full change lists of both lines, including test and verification details, see [CHANGELOG.md](./CHANGELOG.md).
+
+## 🙏 Acknowledgements
+
+- [Pelapis](https://github.com/Pelapis) — contributed the macOS panel clipboard-shortcut fix and helped narrow its scope (bundled plugin `dsh-webview-clipboard`, PR #11, #14).
+- [curtainsmall](https://github.com/curtainsmall) — fixed blurriness of the whole page at non-integer iframe zoom (switched to CSS zoom, PR #10).
+- [anupamme](https://github.com/anupamme) — pointed out the workspace-settings injection risk that led to hardening child-process invocation security (PR #12).
 
 ---
 
-## 🚀 Быстрая установка
+## 🚀 Quick installation
 
-- **Marketplace**: найдите **DeepSeek Harness for VSCode** в магазине расширений VS Code и установите в один клик ([страница Marketplace](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)).
-- **.vsix**: скачайте `deepseek-harness-vscode-<версия>.vsix` из [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest), затем:
+- **Marketplace**: search for **DSH for VS Code** in the VS Code Extensions marketplace and install it in one click ([Marketplace page](https://marketplace.visualstudio.com/items?itemName=vithrive.deepseek-harness-vscode)).
+- **.vsix**: download `deepseek-harness-vscode-<version>.vsix` from [GitHub Releases](https://github.com/nnoskov/DSH-for-VS-Code/releases/latest), then:
 
   ```bash
-  code --install-extension deepseek-harness-vscode-<версия>.vsix
+  code --install-extension deepseek-harness-vscode-<version>.vsix
   ```
 
-  или в VS Code: `Ctrl+Shift+P` → `Extensions: Install from VSIX...`.
+  or in VS Code: `Ctrl+Shift+P` → `Extensions: Install from VSIX...`.
 
-После установки выполните `Ctrl+Shift+P` → `Reload Window`. При открытии панели расширение автоматически обнаружит и запустит DSH (если он не установлен, предложит и установит вместо вас `npm install -g @deepseek-ai/dsh`); если установлена **официальная десктопная версия для Windows**, расширение сразу запустит её встроенный CLI — **без npm / Node** (см. следующий раздел).
+After installation, run `Ctrl+Shift+P` → `Reload Window`. When you open the panel, the extension automatically detects and starts DSH (if it is not installed, it offers to run `npm install -g @deepseek-ai/dsh` for you); if the **official Windows desktop app** is installed, the extension starts its bundled CLI immediately — **without npm / Node** (see the next section).
 
-### Официальная десктопная версия для Windows (автоматически поддерживается с v1.0.1)
+### Official Windows desktop app (supported automatically since v1.0.1)
 
-**DeepSeek Harness для Windows**, скачанный с [официального сайта](https://deepseek.com), — это Electron-приложение: runtime DSH встроен в `app.asar`, а `dsh` отсутствует в PATH, поэтому ранние версии ошибочно считали его «не установленным». С v1.0.1 расширение распознаёт его автоматически:
+**DeepSeek Harness for Windows**, downloaded from the [official website](https://deepseek.com), is an Electron application: the DSH runtime is embedded in `app.asar` and `dsh` is not on PATH, so early versions wrongly considered it “not installed”. Since v1.0.1 the extension recognizes it automatically:
 
-- **Место установки**: в первую очередь читается `InstallLocation` из записи удаления в реестре (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`; поддерживается и установка для всей машины; **с v1.1.2 поддерживаются пользовательские каталоги установки**, например `E:\DSH`: сначала по записи удаления находятся совпавшие подразделы, затем из каждого читается `InstallLocation`, а при его отсутствии путь выводится из `DisplayIcon` / `UninstallString`), затем проверяются стандартные каталоги вроде `%LOCALAPPDATA%\Programs\DeepSeek Harness`;
-- **Способ запуска**: встроенный CLI десктопной версии `<каталог установки>\resources\runtime\cli\bin\dsh.cmd` запускает экземпляр `dsh web` (порт по умолчанию по-прежнему `dshPanel.port` = 3080) всё в том же профиле **web** — сопутствующие плагины расширения (`dsh-drop-caret` / `dsh-webview-clipboard` / `dsh-vscode-file-links`) устанавливаются и работают как обычно;
-- **Аутентификация**: ссылка запуска, которую печатает CLI десктопной версии, тоже содержит токен, и управляемый прокси аутентификации расширения так же незаметно выполняет браузерную аутентификацию;
-- **Связь с десктопным приложением**: собственный бэкенд приложения закреплён на `127.0.0.1:19387` + профиль `desktop` и использует браузерную аутентификацию (токен передаётся только через Electron IPC, снаружи его нельзя использовать повторно), поэтому панель **не перехватывает** уже запущенный экземпляр приложения, а с тем же `~/.dsh` запускает отдельный экземпляр web: **сессии и учётные данные общие, плагины и настройки интерфейса независимые** — одна и та же сессия видна и в приложении, и в панели VS Code;
-- **Порядок обнаружения**: `dshPanel.dshCommand` (или `dsh` из PATH) → встроенный CLI десктопной версии → кэш `npx`; также можно указать полный путь к встроенному CLI в `dshPanel.dshCommand`, чтобы принудительно выбрать его.
+- **Install location**: first it reads `InstallLocation` from the registry Uninstall entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`; per-machine installs are supported too; **since v1.1.2 custom install directories are supported**, for example `E:\DSH`: matching subkeys are found from the Uninstall entry first, then `InstallLocation` is read from each of them, and if it is absent the path is derived from `DisplayIcon` / `UninstallString`), then it checks standard directories such as `%LOCALAPPDATA%\Programs\DeepSeek Harness`;
+- **Launch method**: the desktop app's bundled CLI `<install dir>\resources\runtime\cli\bin\dsh.cmd` starts a `dsh web` instance (the default port is still `dshPanel.port` = 3080) in the same **web** profile — the extension's companion plugins (`dsh-drop-caret` / `dsh-webview-clipboard` / `dsh-vscode-file-links`) are installed and work as usual;
+- **Authentication**: the launch link printed by the desktop CLI also contains a token, and the extension's managed authentication proxy completes browser authentication just as invisibly;
+- **Relationship with the desktop application**: the app's own backend is pinned to `127.0.0.1:19387` plus the `desktop` profile and uses browser authentication (the token is passed only via Electron IPC and cannot be reused from outside), so the panel **does not take over** an already running app instance; using the same `~/.dsh`, it starts a separate web instance: **sessions and credentials are shared, plugins and UI settings are independent** — the same session is visible in both the app and the VS Code panel;
+- **Detection order**: `dshPanel.dshCommand` (or `dsh` from PATH) → the desktop app's bundled CLI → the `npx` cache; you can also set a full path to the bundled CLI in `dshPanel.dshCommand` to force it.
 
 ---
 
-## 🪟 Оригинальное окно (панель)
+## 🪟 Original window (panel)
 
-- Встраивает веб-интерфейс DSH без изменений в боковую панель / дополнительную боковую панель / **вкладку редактора** (вкладку можно закрепить (Pin); при этом вкладка и боковая панель автоматически уступают друг другу в рамках «одного активного представления», чтобы обойти ограничение фронтенда DSH на единственный экземпляр webview);
-- **Автообнаружение / автозапуск / автоустановка** dsh; панель отображается только после готовности службы, без белого экрана;
-- **Автоматическое подключение рабочей области**: dsh запускается с текущей рабочей областью VS Code и регистрируется в списке рабочих областей DSH (идемпотентно, не перезаписывает ваш ручной выбор в DSH);
-- **Удалённая работа**: в Remote-SSH / Dev Containers расширение работает на стороне сервера, автоматически обнаруживает и устанавливает dsh на сервере и через проброс портов подключает панель к локальному VS Code;
-- Кнопки панели: обновить (не прерывая выполняющиеся задачи) / перезапустить dsh web / открыть в браузере; размер шрифта пропорционально следует `editor.fontSize` (через CSS zoom — чёткость сохраняется и при дробном масштабе);
-- **Отправка выделенного фрагмента / перетаскивание файлов в диалог DSH** (автоматически устанавливается сопутствующий плагин `dsh-drop-caret`): файлы, папки и фрагменты кода вставляются точно в позицию курсора диалога в виде ссылки `путь:строка` — **при перетаскивании из проводника VS Code ссылка указывает на сам исходный файл** (копия не создаётся); только при перетаскивании из системного файлового менеджера браузер не может получить настоящий путь, и тогда используется снимок содержимого в `.dsh-drop/` рабочей области. Внешние ссылки в диалогах DSH открываются в системном браузере (совместно с плагином DSH `dsh-open-links`).
-- **Исправление горячих клавиш буфера обмена в macOS (автоматически устанавливаемый сопутствующий плагин `dsh-webview-clipboard`)**: устраняет неработающие ⌘C/⌘V/⌘X в панели на macOS — когда страница DSH встроена в webview как кросс-источниковый iframe, стандартные действия буфера обмена браузера не срабатывают. После внедрения в страницу DSH плагин перехватывает эти три сочетания и явно выполняет их через execCommand. Включается только на macOS при встраивании; в остальных средах поведение не меняется.
-- **Клик по ссылке на файл/папку рабочей области в диалоге → переход и открытие в проводнике VS Code (автоматически устанавливаемый сопутствующий плагин `dsh-vscode-file-links`, с v1.0.0)**: ссылки на пути относительно рабочей области вроде `src/a.ts` или `docs/` в ответе модели раньше открывались в боковой панели DSH; теперь клик внутри панели вместо этого выделяет и открывает их в **проводнике** текущего окна VS Code (файл дополнительно открывается в редакторе, папка только выделяется). **Условие**: цель должна находиться внутри открытой в VS Code рабочей области и реально существовать — иначе автоматически используется прежнее поведение боковой панели DSH, и «нажал, а ничего не произошло» не случается. Подробнее — в отдельном разделе ниже.
+- Embeds the DSH web interface unchanged in the sidebar / secondary sidebar / **editor tab** (the tab can be pinned; the tab and sidebar automatically yield to each other under the “single active view” strategy to work around the DSH frontend's single-webview-instance limitation);
+- **Auto-detection / auto-start / auto-install** of dsh; the panel is shown only after the service is ready, without a white screen;
+- **Automatic workspace connection**: dsh starts with the current VS Code workspace and is registered in the DSH workspace list (idempotently, without overwriting your manual choice in DSH);
+- **Remote operation**: in Remote-SSH / Dev Containers the extension runs on the server side, automatically detects and installs dsh on the server, and connects the panel to the local VS Code through port forwarding;
+- Panel buttons: refresh (without interrupting running tasks) / restart dsh web / open in browser; the font size follows `editor.fontSize` proportionally (via CSS zoom — sharpness is preserved even at fractional scales);
+- **Sending a selection / dragging files into the DSH dialog** (the companion plugin `dsh-drop-caret` is installed automatically): files, folders and code fragments are inserted exactly at the dialog cursor position as a `path:line` reference — **when you drag from the VS Code Explorer, the reference points to the source file itself** (no copy is created); only when dragging from the OS file manager, where the browser cannot obtain a real path, is a content snapshot used in the workspace's `.dsh-drop/` directory. External links in DSH dialogs open in the system browser (together with the DSH plugin `dsh-open-links`).
+- **Fix for macOS clipboard shortcuts (automatically installed companion plugin `dsh-webview-clipboard`)**: fixes non-working ⌘C/⌘V/⌘X in the panel on macOS — when the DSH page is embedded in a webview as a cross-origin iframe, standard browser clipboard actions do not happen. Once injected into the DSH page, the plugin intercepts these three shortcuts and explicitly performs them via execCommand. It is enabled only on macOS when embedded; other environments are unchanged.
+- **Clicking a workspace file/folder link in a dialog → reveal and open in the VS Code Explorer (automatically installed companion plugin `dsh-vscode-file-links`, since v1.0.0)**: links to paths relative to the workspace, such as `src/a.ts` or `docs/`, in a model answer used to open in the DSH sidebar; now clicking them inside the panel instead reveals and opens them in the **Explorer** of the current VS Code window (files also open in the editor; folders are only revealed). **Condition**: the target must be inside the workspace open in VS Code and must really exist — otherwise the previous DSH sidebar behavior is used automatically, so “clicked and nothing happened” never occurs. See the dedicated section below.
+- **VS Code active editor context**: the extension sends DSH information about the file open in the active editor — path, language, cursor, selection and unsaved buffer (see below).
 
-### Пример: отправка выделенного фрагмента в диалог
+### Example: sending a selected fragment to the dialog
 
-Перетаскивание и отправка через контекстное меню — самые часто используемые возможности `dsh-drop-caret`. Порядок действий:
+Dragging and sending through the context menu are the most frequently used features of `dsh-drop-caret`. Steps:
 
-1. В VS Code **выделите** нужный фрагмент кода / текста;
-2. Нажмите **правую кнопку мыши** и выберите **«DeepSeek Harness: 发送选中内容到对话框»**:
+1. **Select** the code or text fragment you need in VS Code;
+2. Right-click and choose **“DeepSeek Harness: Send selection to chat”**:
 
-   ![Контекстное меню: отправить выделенное в диалог](media/send-selection-menu.png)
-3. В диалог будет отправлена ссылка на строки выделенного кода (`путь:начальная_строка-конечная_строка`) и вставлена в текущую позицию курсора:
+   ![Context menu: send selection to chat](media/send-selection-menu.png)
+3. A reference to the selected lines (`path:start_line-end_line`) is sent to the dialog and inserted at the current cursor position:
 
-   ![Результат отправки в диалоге DSH](media/send-selection-result.png)
-4. Отправьте сообщение прямо в DSH: модель сможет по этой ссылке точно определить файл и строки выделенного фрагмента.
+   ![Result of sending in the DSH dialog](media/send-selection-result.png)
+4. Type your message directly in DSH: the model can use the reference to locate the exact file and lines of the selected fragment.
 
-> Аналогично файлы / папки можно **перетащить прямо в** диалог из системного файлового менеджера или проводника VS Code — вставка также произойдёт в позицию курсора, соответствующую точке перетаскивания.
+> Similarly, files / folders can be **dragged directly into** the dialog from the OS file manager or the VS Code Explorer — insertion also happens at the cursor position corresponding to the drop point.
 
-### Настройки панели
+### VS Code active editor context
 
-| Настройка | Значение по умолчанию | Описание |
+The extension automatically sends DSH information about the file open in the active VS Code text editor. At the start of every turn (on its first step), DSH receives a service `system-reminder`:
+
+- the file name, absolute path and workspace-relative path, language, cursor position and selection range;
+- the selected text — up to 4000 characters;
+- for an unsaved or untitled file — the current editor contents (up to 12000 characters), so the model sees changes that are not on disk yet. If such a file has a selection, only the selected fragment is sent.
+
+For an ordinary unmodified file, the whole content is not inserted: the model reads it with file tools when needed. The context is tied to the workspace and VS Code window; it updates when the active file, cursor, selection or text changes and reaches DSH starting from the next turn. An unchanged snapshot is not sent again (except for a refresh once every 10 minutes); auxiliary subagent sessions do not receive it. On first use, the Host plugin `dsh-vscode-active-editor` is installed automatically — restart `dsh web` once using the panel button so that it takes effect.
+
+Disable it with `dshPanel.activeEditorContext: false`: the extension then writes no state file and the plugin is not installed.
+
+### Panel settings
+
+| Setting | Default | Description |
 | --- | --- | --- |
-| `dshPanel.url` | `http://127.0.0.1:3080` | Адрес DSH, к которому подключается панель. В Remote-SSH указывается адрес сервера в «удалённых» настройках; он не зависит от `dshPanel.port`, используемого при автозапуске |
-| `dshPanel.host` / `dshPanel.port` | `127.0.0.1` / `3080` | Хост и порт, привязываемые при автоматическом запуске |
-| `dshPanel.autoStart` | `true` | Запускать ли dsh автоматически, если он не запущен |
-| `dshPanel.autoRegisterWorkspace` | `true` | Автоматически регистрировать ли текущую рабочую область как рабочую область DSH |
-| `dshPanel.autoInstallDsh` | `true` | Предлагать ли установить dsh и устанавливать его, если он не установлен |
-| `dshPanel.dshCommand` | `dsh` | Команда dsh (можно указать полный путь) |
-| `dshPanel.remoteAuthProxy` | `true` | Включать ли управляемый прокси аутентификации в Remote-SSH / Dev Containers (по умолчанию включён с v1.0.2). На общем сервере стоит оценить риски: прокси слушает только loopback на сервере, но другие пользователи той же машины, обнаружив этот порт, могут через него получить доступ к вашему DSH |
-| `dshPanel.killOnDispose` | `true` | Завершать ли запущенный расширением dsh при отключении расширения |
-| `dshPanel.openSystemBrowser` | `false` | Сохранять ли старое поведение с открытием системного браузера при запуске dsh расширением |
-| `dshPanel.installClipboardPlugin` | `true` | Автоматически устанавливать встроенный плагин `dsh-webview-clipboard` (с v0.3.0: на всех платформах `navigator.clipboard.writeText` в панели записывается в буфер обмена через хост, что исправляет молчаливый отказ кнопки копирования; также исправлены горячие клавиши редактирования в панели macOS). Если есть подозрение, что он влияет на запуск dsh web, можно отключить и сравнить |
-| `dshPanel.installOpenExternalPlugin` | `true` | Автоматически устанавливать встроенный плагин `dsh-vscode-open-external` (с v1.1.0): `window.open` на странице DSH в панели (типичный случай — страница авторизации аккаунта DeepSeek) открывается в локальном системном браузере — в Remote-WSL / Remote-SSH это ваш браузер Windows |
-| `dshPanel.workspaceFileLinkAction` | `revealAndOpen` | Поведение при клике по ссылке на файл/папку рабочей области в диалоге (с v1.1.3 охватывает как `button.fileLink`, так и обычные локальные ссылки `<a href>`): `revealAndOpen` — выделить в проводнике и открыть / `revealOnly` — только выделить / `off` — не перехватывать (открывать в боковой панели DSH, сопутствующий плагин не устанавливать) |
+| `dshPanel.url` | `http://127.0.0.1:3080` | The DSH address the panel connects to. In Remote-SSH, set the server address in the remote settings; it is independent of `dshPanel.port`, which is used for auto-start |
+| `dshPanel.host` / `dshPanel.port` | `127.0.0.1` / `3080` | Host and port to bind for automatic launch |
+| `dshPanel.autoStart` | `true` | Whether to start dsh automatically when it is not running |
+| `dshPanel.autoRegisterWorkspace` | `true` | Whether to automatically register the current workspace as a DSH workspace |
+| `dshPanel.autoInstallDsh` | `true` | Whether to prompt and install dsh when it is not installed |
+| `dshPanel.dshCommand` | `dsh` | dsh command (a full path is allowed) |
+| `dshPanel.remoteAuthProxy` | `true` | Whether to enable the managed authentication proxy in Remote-SSH / Dev Containers (on by default since v1.0.2). On a shared server, consider the risks: the proxy listens on server loopback only, but other users of the same machine who discover the port could use it to access your DSH |
+| `dshPanel.killOnDispose` | `true` | Whether to stop the dsh process started by the extension when the extension deactivates |
+| `dshPanel.openSystemBrowser` | `false` | Whether to keep the legacy behavior of opening the system browser when the extension starts dsh |
+| `dshPanel.installClipboardPlugin` | `true` | Automatically install the bundled `dsh-webview-clipboard` plugin (since v0.3.0: on all platforms, `navigator.clipboard.writeText` in the panel is written to the clipboard through the host, fixing the silent copy-button failure; macOS editing shortcuts in the panel are also fixed). If you suspect it affects `dsh web` startup, disable it and compare |
+| `dshPanel.installOpenExternalPlugin` | `true` | Automatically install the bundled `dsh-vscode-open-external` plugin (since v1.1.0): `window.open` on the DSH page in the panel (typically the DeepSeek account authorization page) opens in the local system browser — in Remote-WSL / Remote-SSH that is your Windows browser |
+| `dshPanel.workspaceFileLinkAction` | `revealAndOpen` | Behavior when clicking a workspace file/folder link in a dialog (since v1.1.3 covers both `button.fileLink` and ordinary local `<a href>` links): `revealAndOpen` — reveal in Explorer and open / `revealOnly` — reveal only / `off` — do not intercept (open in the DSH sidebar; do not install the companion plugin) |
+| `dshPanel.activeEditorContext` | `true` | Automatically send DSH information about the active VS Code editor (file, cursor, selection, unsaved buffer) through the bundled Host plugin `dsh-vscode-active-editor`. When `false`, no state is written and the plugin is not installed |
 
-### Клик по ссылке на файл/папку в диалоге → переход в проводнике VS Code (с v1.0.0)
+### Clicking a file/folder link in a dialog → reveal in VS Code (since v1.0.0)
 
-Ссылки на пути рабочей области в ответе модели (Markdown-ссылки, указывающие на `src/a.ts`, `docs/` и т. п.) в DSH кликабельны: DSH открывает их в своей боковой панели справа. Наше расширение перенаправляет такой клик в панели в VS Code:
+Links to workspace paths in a model answer (Markdown links pointing to `src/a.ts`, `docs/`, etc.) are clickable in DSH: DSH opens them in its right sidebar. Our extension redirects such a click in the panel to VS Code:
 
-| Ситуация | Поведение |
+| Situation | Behavior |
 | --- | --- |
-| Цель находится в текущей рабочей области VS Code и существует | Выделяется в проводнике; файл дополнительно открывается в редакторе **в обычной вкладке, а не в режиме предпросмотра** (папка только выделяется) |
-| Цель вне рабочей области (или не существует) | Автоматический возврат к поведению DSH: открытие в боковой панели DSH и подсказка в строке состояния «вне текущей рабочей области VS Code» |
-| Клик с зажатой `Ctrl`/`Cmd`/`Shift`/`Alt` | Всегда открывать в боковой панели DSH (временный обход перехвата) |
-| Открытие DSH в системном браузере (не в панели) | Расширение не вмешивается, поведение прежнее |
-| `dshPanel.workspaceFileLinkAction` = `off` | Полное отключение перехвата, поведение прежнее |
+| The target is inside the current VS Code workspace and exists | Revealed in the Explorer; the file is also opened in the editor **as a regular tab, not in preview mode** (folders are only revealed) |
+| The target is outside the workspace (or does not exist) | Automatic fallback to DSH behavior: opening in the DSH sidebar and a status-bar hint “outside the current VS Code workspace” |
+| Click with `Ctrl`/`Cmd`/`Shift`/`Alt` held | Always open in the DSH sidebar (temporary bypass of interception) |
+| DSH opened in a system browser (not in the panel) | The extension does not interfere; behavior is unchanged |
+| `dshPanel.workspaceFileLinkAction` = `off` | Interception fully disabled; behavior is unchanged |
 
-Способ реализации и границы принципа «Оригинальное окно»:
+Implementation and boundaries of the “Original window” principle:
 
-- Встроенный плагин `dsh-vscode-file-links` в странице DSH **только слушает** клики по «кнопке файловой ссылки» (кнопке `MarkdownFileLink` в DSH, её `title` — это путь, на который указывает ссылка), остальной DOM не затрагивается;
-- Путь при клике по очереди передаётся через `postMessage`: страница DSH → webview → хост расширения; хост расширения разбирает путь (относительные пути по очереди пробуются в каждой папке рабочей области, абсолютные пути и выход за пределы через `../` всегда отклоняются), выполняет `revealInExplorer` / `vscode.open` и возвращает результат тем же путём;
-- Плагин начинает перехват только после получения подтверждения рукопожатия панели (`ack`); при `off` панель не отвечает, и плагин остаётся неактивным;
-- После первой установки/обновления этого плагина нужно нажать вверху панели «Перезапустить dsh web», чтобы он загрузился (расширение покажет подсказку);
-- Известное ограничение: номера строк в ссылках DSH (например, `src/a.ts#L12`) не участвуют в позиционировании — открытый редактор остаётся на первой строке.
+- The bundled `dsh-vscode-file-links` plugin on the DSH page **only listens** for clicks on the “file link button” (the `MarkdownFileLink` button in DSH; its `title` is the path the link points to), leaving the rest of the DOM untouched;
+- The path from a click is passed along the chain via `postMessage`: DSH page → webview → extension host; the extension host resolves the path (relative paths are tried in each workspace folder in turn; absolute paths and escapes via `../` are always rejected), runs `revealInExplorer` / `vscode.open`, and returns the result along the same path;
+- The plugin starts intercepting only after receiving the panel handshake acknowledgement (`ack`); with `off` the panel does not answer and the plugin stays inactive;
+- After first installing or updating this plugin, click “Restart dsh web” at the top of the panel to load it (the extension shows a hint);
+- Known limitation: line numbers in DSH links (for example, `src/a.ts#L12`) are not used for positioning — the opened editor stays on the first line.
 
-### Аутентификация dsh web в браузере (с v0.8.35, выполняется автоматически, ничего делать не нужно)
+### dsh web browser authentication (since v0.8.35, performed automatically, no action needed)
 
-Начиная с dsh `0.1.2-rc` для веб-интерфейса включена браузерная аутентификация: при каждом запуске `dsh web` генерируется одноразовый «токен запуска процесса» и печатается ссылка авторизации вида `dsh web: http://127.0.0.1:3080/?token=…`; открыв её в браузере, вы получаете подписанный Cookie и далее работаете по нему. Запрос по адресу без токена всегда возвращает 401. Кроме того, у `/api` есть контур доверия браузера (Host обязан быть loopback, Origin должен совпадать с Host, кросс-сайтовые запросы отклоняются).
+Since dsh `0.1.2-rc`, browser authentication is enabled for the web interface: every `dsh web` start generates a one-time “process launch token” and prints an authorization link like `dsh web: http://127.0.0.1:3080/?token=…`; opening it in a browser gives you a signed Cookie, which you then use. A request to the address without the token always returns 401. In addition, `/api` has a browser trust boundary (Host must be loopback, Origin must match Host, cross-site requests are rejected).
 
-Что делает расширение (**не отключает ни одну из защитных мер dsh, всё происходит незаметно для пользователя**):
+What the extension does (**without disabling any of dsh's safeguards; everything happens invisibly to the user**):
 
-- Когда расширение запускает dsh, оно автоматически перехватывает ссылку аутентификации, напечатанную в stdout, и на случайном порту локального `127.0.0.1` поднимает **управляемый прокси аутентификации**: прокси обменивает токен на Cookie, затем внедряет учётные данные в каждый пересылаемый запрос (страницы, API, WebSocket); панель и мост Copilot полностью переходят на прокси;
-- Токен кэшируется в глобальном состоянии VS Code: в других окнах и после перезагрузки VS Code, пока экземпляр dsh не изменился, аутентификация по-прежнему проходит без лишних действий;
-- При запуске dsh по умолчанию добавляется `--no-open`, поэтому системный браузер больше не открывается (для старого поведения включите `dshPanel.openSystemBrowser`);
-- Если dsh **запущен вне расширения**, предпочтительно выбрать «Вставить ссылку аутентификации»: вставьте ссылку `dsh web:`, которую текущий экземпляр напечатал в терминале, не прерывая существующий браузер или задачи. Расширение берёт экземпляр под управление только после явного выбора перезапуска и подтверждения. В `dshPanel.url` рекомендуется указывать только сервисный адрес без токена; не делитесь ссылкой аутентификации и не сохраняйте её в настройках рабочей области. Если в loopback-адрес по ошибке вставлена ссылка аутентификации, расширение обработает адрес и токен раздельно;
-- Кнопка «Открыть в браузере» автоматически использует текущий токен, поэтому системный браузер может получить свой Cookie обычным путём; в Remote-SSH / Dev Containers этот адрес также сначала пробрасывается через порт, а затем открывается (иначе открылся бы 127.0.0.1 **клиентской машины**, а не DSH на сервере);
-- В настоящем удалённом режиме (Remote-SSH / Dev Containers) прокси тоже включается (с v1.0.2): он слушает только loopback сервера, а затем через `vscode.env.asExternalUri` порт пробрасывается клиенту для загрузки панели; собственные вызовы `/api` расширения остаются на стороне сервера и обращаются к прокси напрямую. О безопасности на общем сервере см. ниже в разделе «Сценарий удалённого сервера»;
+- When the extension starts dsh, it automatically intercepts the authentication link printed to stdout and raises a **managed authentication proxy** on a random local `127.0.0.1` port: the proxy exchanges the token for a Cookie, then injects the credentials into every forwarded request (pages, API, WebSocket); the panel and Copilot bridge use the proxy entirely;
+- The token is cached in VS Code global state: in other windows and after VS Code restarts, as long as the dsh instance has not changed, authentication still works without extra actions;
+- When starting dsh, `--no-open` is added by default, so the system browser no longer opens (enable `dshPanel.openSystemBrowser` for the old behavior);
+- If dsh **was started outside the extension**, it is preferable to choose “Paste authentication link”: paste the `dsh web:` link that the current instance printed in the terminal, without interrupting the existing browser or tasks. The extension takes control of the instance only after an explicit restart choice and confirmation. In `dshPanel.url`, it is recommended to put only the service address without a token; do not share the authentication link and do not save it in workspace settings. If an authentication link was accidentally pasted into a loopback address, the extension handles the address and token separately;
+- The “Open in Browser” button automatically uses the current token, so the system browser can obtain its own Cookie in the usual way; in Remote-SSH / Dev Containers this address is also forwarded through a port first and then opened (otherwise it would open the 127.0.0.1 **of the client machine**, not DSH on the server);
+- In true remote mode (Remote-SSH / Dev Containers), the proxy is enabled too (since v1.0.2): it listens only on server loopback, and the port is forwarded to the client via `vscode.env.asExternalUri` for the panel to load; the extension's own `/api` calls stay on the server side and talk to the proxy directly. For security on a shared server, see “Remote server scenario” below;
 
-### Совместимость со старыми версиями dsh (без аутентификации)
+### Compatibility with older dsh versions (without authentication)
 
-Расширение полностью совместимо со старыми версиями dsh без веб-аутентификации; все пути отката срабатывают автоматически и незаметно:
+The extension is fully compatible with older dsh versions without web authentication; all fallback paths work automatically and invisibly:
 
-- **Параметры запуска**: поддержка `--no-open` сначала проверяется через `dsh web --help`; если старый dsh её не поддерживает, параметр не передаётся (запуск не сломается из-за неизвестного параметра);
-- **Цепочка аутентификации**: перед загрузкой панели расширение проверяет состояние главной страницы — старый dsh возвращает 200 (без аутентификации), и тогда используется прежний прямой путь без внедрения через прокси; подсказки вроде «Перезапустить и войти автоматически» появляются только при обнаружении 401;
-- **RPC-эндпоинты**: расширение обращается к эндпоинтам нового образца с косой чертой (`workspace/create` и т. п.) и при получении 404 автоматически возвращается к старым с точкой (`workspace.create`); если `session/page` недоступен, используется `session.history`;
-- **Ожидание полного запуска**: сигналом готовности считается строка `dsh web:`, которую печатают и новая, и старая версии; если какая-либо очень старая версия никогда её не печатает, расширение запоминает это (`dsh.quietBoot`) и больше её не ждёт.
+- **Launch arguments**: support for `--no-open` is first checked via `dsh web --help`; if an older dsh does not support it, the argument is not passed (launch will not break because of an unknown argument);
+- **Authentication chain**: before loading the panel, the extension checks the main page state — an older dsh returns 200 (no authentication), and then the previous direct path without proxy injection is used; prompts such as “Restart and sign in automatically” appear only when a 401 is detected;
+- **RPC endpoints**: the extension calls new-style endpoints with a slash (`workspace/create`, etc.) and on 404 automatically falls back to the old dot-style ones (`workspace.create`); if `session/page` is unavailable, `session.history` is used;
+- **Waiting for full startup**: the readiness signal is the `dsh web:` line printed by both new and old versions; if a very old version never prints it, the extension remembers that (`dsh.quietBoot`) and stops waiting for it.
 
-### Сценарий удалённого сервера (vscode-server)
+### Remote server scenario (vscode-server)
 
-Расширение объявляет `extensionKind: ["workspace"]` и в Remote-SSH / Dev Containers и подобных сценариях работает на стороне сервера:
+The extension declares `extensionKind: ["workspace"]` and runs on the server side in Remote-SSH / Dev Containers and similar scenarios:
 
-1. Автоматически обнаруживает и устанавливает dsh на сервере (`npm install -g @deepseek-ai/dsh`; на сервере требуются установленные Node.js и npm);
-2. **Управляемый прокси аутентификации работает как обычно (с v1.0.2, Issue #24)**: хост расширения и dsh находятся на одной машине, прокси слушает случайный loopback-порт сервера; адрес панели затем через `vscode.env.asExternalUri` пробрасывается клиенту (при первом пробросе достаточно подтвердить разрешение); панель и мост Copilot больше не застревают на 401;
-3. dsh запускается с удалённой рабочей областью в качестве cwd и регистрируется автоматически.
+1. It automatically detects and installs dsh on the server (`npm install -g @deepseek-ai/dsh`; Node.js and npm are required on the server);
+2. **The managed authentication proxy works as usual (since v1.0.2, Issue #24)**: the extension host and dsh are on the same machine, the proxy listens on a random loopback port on the server; the panel address is then forwarded to the client via `vscode.env.asExternalUri` (on the first forward it is enough to confirm the permission); the panel and Copilot bridge no longer get stuck at 401;
+3. dsh is started with the remote workspace as its cwd and is registered automatically.
 
-`dshPanel.url` в разделе «Параметры → Удалённые» указывает **реальный адрес прослушивания DSH на удалённом сервере**: если на сервере DSH слушает `127.0.0.1:3999`, укажите `http://127.0.0.1:3999`. Если dsh запускается расширением автоматически и вы хотите использовать `3999`, также настройте `dshPanel.port`. Настройки рабочей области VS Code могут переопределять удалённые пользовательские настройки. То, что панель фактически показывает другой клиентский loopback-порт проброса, отличный от удалённого порта, — нормально.
+`dshPanel.url` under “Settings → Remote” points to the **actual address on which DSH listens on the remote server**: if DSH listens on `127.0.0.1:3999` on the server, specify `http://127.0.0.1:3999`. If dsh is started automatically by the extension and you want to use `3999`, also set `dshPanel.port`. VS Code workspace settings can override remote user settings. It is normal for the panel to display a different client-side loopback forwarding port from the remote port.
 
-**Безопасность (важно)**: сам прокси не выполняет аутентификацию — так было всегда в локальном сценарии. В настоящем удалённом режиме это означает появление на loopback-интерфейсе сервера порта, который могут обнаружить другие пользователи той же машины, поэтому в v1.0.2 добавлены два ограничения:
+**Security (important)**: the proxy itself does not authenticate — that is how it has always been in the local scenario. In true remote mode this means a port appears on the server's loopback interface that other users of the same machine may discover, so two restrictions were added in v1.0.2:
 
-- В удалённом режиме прокси пропускает анонимные запросы только если **Host равен authority, который расширение уже пробросило клиенту**; все остальные (без ключа и с другим Host) получают 403; собственные запросы расширения содержат одноразовый случайный ключ в заголовке;
-- Предусмотрен переключатель `dshPanel.remoteAuthProxy` (по умолчанию `true`); на многопользовательском общем сервере его рекомендуется установить в `false`, и панель вернётся к старой подсказке «завершите браузерную аутентификацию».
+- In remote mode, the proxy admits anonymous requests only when the **Host equals the authority the extension already forwarded to the client**; everyone else (no key or a different Host) gets 403; the extension's own requests contain a one-time random key in a header;
+- The `dshPanel.remoteAuthProxy` switch is provided (default `true`); on a shared multi-user server it is recommended to set it to `false`, and the panel returns to the old “complete browser authentication” prompt.
 
-Цепочка по умолчанию с управляемым прокси подходит для **приватного loopback-проброса**, предоставляемого VS Code. Если фактический проброс ведёт на не-loopback HTTPS-домен, DSH по умолчанию может вернуть 403; расширение не добавит этот домен в доверенные автоматически и не будет переписывать несовпадающий `Origin`. Используйте приватный loopback-проброс (или `ssh -L` с подключением из локального окна) и не открывайте порты и не отключайте проверки безопасности DSH ради диагностики.
+The default chain with the managed proxy suits the **private loopback forward** provided by VS Code. If the actual forward leads to a non-loopback HTTPS domain, DSH may return 403 by default; the extension will not add that domain to the trusted list automatically and will not rewrite a mismatched `Origin`. Use a private loopback forward (or `ssh -L` with a connection from the local window) and do not open ports or disable DSH security checks for diagnostics.
 
-Если DSH работает на другой машине и подключение идёт не через VS Code Remote, можно вручную создать туннель: `ssh -L 3080:127.0.0.1:3080 user@server`, а для `dshPanel.autoStart` задать `false`.
+If DSH runs on another machine and the connection does not go through VS Code Remote, you can create a tunnel manually: `ssh -L 3080:127.0.0.1:3080 user@server`, and set `dshPanel.autoStart` to `false`.
 
 ---
 
-## 🧭 Мост Copilot: руководство пользователя
+## 🧭 Copilot bridge: user guide
 
-### Быстрый старт
+### Quick start
 
-1. Откройте панель чата (`Ctrl+Alt+I`) → в селекторе моделей (`Ctrl+Alt+.`) выберите **модель DeepSeek Harness** (`DSH (DeepSeek Harness)` или любой из фиксированных пунктов официальных моделей DeepSeek);
-2. Просто задайте вопрос, например «Проанализируй данные этого проекта», — DSH будет выполнять задачу в рабочей области с помощью настроенной модели и вызывать инструменты для решения, а ответ **потоково записывается обратно** в чат;
-3. Каждому чату Copilot соответствует одна сессия DSH: **новый чат автоматически создаёт новую сессию DSH, а последующие вопросы в том же чате используют ту же сессию**; в панели DSH можно в реальном времени наблюдать весь ход выполнения.
+1. Open the Chat panel (`Ctrl+Alt+I`) → in the model picker (`Ctrl+Alt+.`) choose a **DeepSeek Harness model** (`DSH (DeepSeek Harness)` or any of the fixed official DeepSeek model entries);
+2. Just ask a question, for example “Analyze this project's data” — DSH will perform the task in the workspace with the configured model and call tools to solve it, and the answer is **streamed back** into the chat;
+3. Each Copilot chat corresponds to one DSH session: **a new chat automatically creates a new DSH session, and follow-up questions in the same chat use the same session**; you can watch the entire execution live in the DSH panel.
 
-### Модели и уровень рассуждений
+### Models and reasoning effort
 
-- **Модель**: пункт `DSH (DeepSeek Harness)` по умолчанию следует модели по умолчанию из настроек DSH (`agent-default-model`); её также можно задать через `dshPanel.chatProvider` / `dshPanel.chatModel` (например, `deepseek-official` / `deepseek-flash`, соответствующий provider должен быть заранее настроен в DSH). Остальные пункты — фиксированные записи среди **моделей DeepSeek Harness**, жёстко привязанные к актуальным **действующим** официальным моделям DeepSeek; их названия обновляются вместе с моделями DeepSeek (текущее соответствие — в таблице ниже).
-- **Уровень рассуждений (reasoningEffort)**: выбирается в настройках модели в интерфейсе чата (off / low / high / max, синхронизируется с сессией DSH); `dshPanel.dshReasoningEffort` служит резервной настройкой.
+- **Model**: the `DSH (DeepSeek Harness)` entry follows the default model from DSH settings (`agent-default-model`) by default; it can also be set via `dshPanel.chatProvider` / `dshPanel.chatModel` (for example, `deepseek-official` / `deepseek-flash`; the corresponding provider must be configured in DSH beforehand). The other entries are fixed **DeepSeek Harness** model records, pinned to the current **active** official DeepSeek models; their names are updated with DeepSeek models (current mapping is in the table below).
+- **Reasoning effort**: selected in the model settings in the chat UI (off / low / high / max, synchronized with the DSH session); `dshPanel.dshReasoningEffort` is the fallback setting.
 
-#### Соответствие актуальным моделям DeepSeek (1.0.0)
+#### Mapping to current DeepSeek models (1.0.0)
 
-10 сентября 2026 года DeepSeek выпустила **DeepSeek-V4.1-Flash** (нативно мультимодальная модель) и **перевела** прежние V4 Flash и V4 Flash Vision Exp в режим совместимости (старые имена по-прежнему работают, запросы обслуживает V4.1-Flash по тарифу Flash) — поэтому в селекторе моделей оставлены только актуальные пункты (текущие модели DeepSeek Harness):
+On September 10, 2026, DeepSeek released **DeepSeek-V4.1-Flash** (a natively multimodal model) and **moved** the former V4 Flash and V4 Flash Vision Exp into compatibility mode (old names still work; requests are served by V4.1-Flash at Flash pricing) — so only the current entries remain in the model picker (the current DeepSeek Harness models):
 
-| Пункт модели VS Code | ID модели на стороне DSH | Описание |
+| VS Code model entry | DSH-side model ID | Description |
 | --- | --- | --- |
-| `DSH (DeepSeek Harness)` | Следует настройкам DSH | Сейчас модель по умолчанию в DSH — `deepseek-flash` (V4.1-Flash) |
-| `DeepSeek-V4.1-Flash (DSH)` | `deepseek-flash` | Контекст 1M, нативная мультимодальность (мост пересылает изображения текущего сообщения) |
+| `DSH (DeepSeek Harness)` | Follows DSH settings | The current default model in DSH is `deepseek-flash` (V4.1-Flash) |
+| `DeepSeek-V4.1-Flash (DSH)` | `deepseek-flash` | 1M context, native multimodality (the bridge forwards images from the current message) |
 | `DeepSeek-V4-Pro (DSH)` | `deepseek-v4-pro` | DeepSeek-V4-Pro-0813 |
 
-> DSH `session.selectModel` проверяет, зарегистрирована ли модель в конфигурации `llm-deepseek`; для незарегистрированного id возвращается `session/model-unavailable`, и расширение **молча** откатывается к модели DSH по умолчанию — поэтому в сопоставлении используются «реальные id моделей на стороне DSH», а не устаревшие совместимые имена API DeepSeek. С v0.8.48 при первом вопросе в каждой сессии дополнительно выполняется самопроверка рассинхронизации (чтение `session/modelCatalog` DSH): при несоответствии сопоставления выводится предупреждение вместо молчаливого продолжения.
+> DSH `session.selectModel` checks whether the model is registered in the `llm-deepseek` configuration; for an unregistered id it returns `session/model-unavailable`, and the extension **silently** falls back to the DSH default model — that is why the mapping uses “real DSH-side model ids” rather than obsolete DeepSeek API compatibility names. Since v0.8.48, on the first question in each session an additional drift self-check runs (reading DSH's `session/modelCatalog`): when the mapping does not match, a warning is shown instead of silently continuing.
 >
-> Названия пунктов и сопоставление обновляются вместе с моделями DeepSeek: пункты `DeepSeek-V4-Flash (DSH)` / `deepseek-v4-flash-vision-exp (DSH)`, существовавшие до v1.0.0, удалены; если в старых сессиях или настройках всё ещё остались их id, расширение всё равно сопоставит их с `deepseek-flash`. Если имя в выпадающем списке не соответствует фактической модели, обычно это означает, что расширение пора обновить.
+> Entry names and the mapping are updated with DeepSeek models: the `DeepSeek-V4-Flash (DSH)` / `deepseek-v4-flash-vision-exp (DSH)` entries that existed before v1.0.0 were removed; if old sessions or settings still contain their ids, the extension still maps them to `deepseek-flash`. If a name in the dropdown does not match the actual model, it usually means the extension needs an update.
 
-### Переключение на другую модель и обратно
+### Switching to another model and back
 
-Если посреди сессии Copilot переключиться на другую пользовательскую модель, задать ей вопросы, а затем снова вернуться к модели DSH, расширение **дополнительно отправит в сессию DSH промежуточный диалог, созданный другой моделью, с меткой происхождения**; то, что DSH уже ответил сам, повторно не передаётся (экономия токенов и контекста) — хронология на стороне DSH остаётся полной.
+If you switch to another user model mid-session in Copilot, ask it questions, and then return to the DSH model, the extension **also forwards the intermediate dialogue produced by the other model into the DSH session with a provenance label**; what DSH already answered itself is not sent again (saving tokens and context) — the DSH-side timeline remains complete.
 
-### Основные команды
+### Main commands
 
-| Команда | Действие |
+| Command | Action |
 | --- | --- |
-| `DeepSeek Harness: 重置 DSH 会话映射` | Очистить сопоставление «чат → сессия DSH»; следующий вопрос создаст новую сессию DSH |
-| `DeepSeek Harness: 检查 DSH 状态` | Проверить доступность DSH, регистрацию провайдера моделей и текущую конфигурацию модели |
-| `DeepSeek Harness: 诊断 DSH 模型注册表` | Экспортировать диагностические данные реестра моделей (для диагностики) |
+| `DeepSeek Harness: Reset DSH Session Mapping` | Clear the chat → DSH session mapping; the next question creates a new DSH session |
+| `DeepSeek Harness: Check DSH Status` | Check DSH reachability, model-provider registration and the current model configuration |
+| `DeepSeek Harness: Diagnose DSH Model Registry` | Export model-registry diagnostic data (for troubleshooting) |
 
-> Отмена ожидания не останавливает задачу DSH: задача продолжит выполняться в DSH, и её можно посмотреть в панели.
+> Canceling the wait does not stop the DSH task: it keeps running in DSH and can be viewed in the panel.
 
-### Настройки моста
+### Bridge settings
 
-| Настройка | Значение по умолчанию | Описание |
+| Setting | Default | Description |
 | --- | --- | --- |
-| `dshPanel.enableDshModel` | `true` | Регистрировать ли пункт чат-модели DSH (при отключении мост не работает, панель не затрагивается) |
-| `dshPanel.chatProvider` / `dshPanel.chatModel` | пусто | provider / модель для пункта `DSH (DeepSeek Harness)` (например, `deepseek-official` / `deepseek-flash`); пустое значение — следовать настройкам DSH по умолчанию |
-| `dshPanel.chatAgentPreset` | пусто | Пресет агента, используемый при создании сессии DSH (например, `liangshen`); пусто = пресет DSH по умолчанию |
-| `dshPanel.dshReasoningEffort` | пусто | Резервный уровень рассуждений: off / low / high / max; выбор в интерфейсе имеет приоритет |
-| `dshPanel.chatTimeoutMs` | `900000` | Максимальное время ожидания одной задачи в миллисекундах (15 минут); по истечении тайм-аута задача продолжает выполняться в панели DSH |
-| `dshPanel.chatSyncLookbackMin` | `60` | Окно сканирования файлов сессий чата (в минутах) |
-| `dshPanel.debugModelMessages` | `false` | Отладка: записывать в `.dsh-debug/` структуру сообщений, которые VS Code отправляет модели |
+| `dshPanel.enableDshModel` | `true` | Whether to register the DSH chat model entry (when disabled, the bridge does not work; the panel is unaffected) |
+| `dshPanel.chatProvider` / `dshPanel.chatModel` | empty | Provider / model for the `DSH (DeepSeek Harness)` entry (for example, `deepseek-official` / `deepseek-flash`); empty means follow DSH default settings |
+| `dshPanel.chatAgentPreset` | empty | Agent preset used when creating a DSH session (for example, `liangshen`); empty = DSH default preset |
+| `dshPanel.dshReasoningEffort` | empty | Fallback reasoning effort: off / low / high / max; the UI selection takes priority |
+| `dshPanel.chatTimeoutMs` | `900000` | Maximum wait time for one task in milliseconds (15 minutes); after the timeout the task keeps running in the DSH panel |
+| `dshPanel.chatSyncLookbackMin` | `60` | Scan window for chat session files (in minutes) |
+| `dshPanel.debugModelMessages` | `false` | Debug: write the structure of messages VS Code sends to the model into `.dsh-debug/` |
 
 ---
 
-## 🧩 Мост Copilot: принцип работы
+## 🧩 Copilot bridge: how it works
 
-Общая схема потока данных:
+Overall data-flow diagram:
 
 ```
-Copilot Chat (диалог, подготовленный VS Code)
-        │  протокол поставщика языковых моделей (vscode.lm.registerLanguageModelChatProvider)
+Copilot Chat (dialogue prepared by VS Code)
+        │  Language Model Provider protocol (vscode.lm.registerLanguageModelChatProvider)
         ▼
-Это расширение (поставщик dsh)
-  1. Фильтрация шума: удаляем системные подсказки, определения инструментов и обёртки среды/контекста (<prompt>/<userRequest>/<instructions>…),
-     оставляя только реальные вопросы-ответы и текст памяти Copilot
-  2. Сопоставление сессий: ключ — sessionId чата Copilot, значение — сессия DSH (один чат — одна сессия)
-  3. Инкрементальная синхронизация: DSH отправляется только то, чего он ещё не видел (свои ответы не повторяются; вопросы-ответы других моделей досылаются с меткой происхождения)
-  4. Синхронизация уровня рассуждений: выбранный в интерфейсе reasoningEffort передаётся в DSH (session.selectModel)
+This extension (dsh provider)
+  1. Noise filtering: remove system prompts, tool definitions and environment/context wrappers (<prompt>/<userRequest>/<instructions>…),
+     leaving only real questions and answers plus Copilot memory text
+  2. Session mapping: key = Copilot chat sessionId, value = DSH session (one chat — one session)
+  3. Incremental synchronization: only what DSH has not seen yet is sent (its own answers are not repeated; questions and answers from other models are appended with a provenance label)
+  4. Reasoning-effort synchronization: reasoningEffort selected in the UI is passed to DSH (session.selectModel)
         │  session.create / session.prompt / session.history (DSH RPC)
         ▼
-DSH: заново организует задачу собственным harness (память / навыки / AGENTS.md / инструменты / пресет агента) и передаёт её настроенной модели для выполнения
-        │  поток событий сессии (text-блоки assistant/message; в старом dsh — text-delta из assistant/chunk)
+DSH: re-organizes the task with its own harness (memory / skills / AGENTS.md / tools / agent preset) and hands it to the configured model for execution
+        │  session event stream (text blocks in assistant/message; in older dsh — text-delta from assistant/chunk)
         ▼
-Это расширение: инкрементально и потоково записывает ответ обратно в окно чата Copilot
+This extension: streams the answer incrementally back into the Copilot Chat window
 ```
 
-> **Канал ответов (исправление v1.0.0)**: начиная с dsh 0.2.x текст ассистента приходит как «одно событие `assistant/message` на каждый шаг (step)»
-> (текст находится в `text`-блоках `data.message.content`; блоки `reasoning` / `tool-call` наружу не отправляются),
-> старый инкрементальный канал `assistant/chunk` больше не отправляется. Расширение теперь понимает оба поколения протокола: новый протокол записывает ответ по сообщениям,
-> старый по-прежнему записывает его инкрементально по `text-delta` (если при воспроизведении истории есть только цельный `block-end`, используется цельный текст без дублирования).
-> Если раунд завершился без какого-либо текста, в ответе будет явное предупреждение, а не тихая пустота.
+> **Answer channel (v1.0.0 fix)**: starting with dsh 0.2.x, assistant text arrives as “one `assistant/message` event per step” (the text is in `text` blocks of `data.message.content`; `reasoning` / `tool-call` blocks are not sent out), and the old incremental `assistant/chunk` channel is no longer sent. The extension now understands both protocol generations: the new protocol writes the answer by whole messages, the old one still writes it incrementally via `text-delta` (when history replay only has a whole `block-end`, the whole text is used without duplication). If a round ends without any text, the answer contains an explicit warning instead of silent emptiness.
 
-Ключевые моменты:
+Key points:
 
-- **Фильтрация шума**: каждое сообщение, которое VS Code передаёт модели, может содержать обёртки `<instructions>` (ссылки на .copilot/instructions, AGENTS.md), `<prompt>` с реальным вопросом, блоки памяти `<userMemory>/<sessionMemory>` и т. п. Расширение извлекает только реальный вопрос и текст памяти — организацию контекста берёт на себя собственный harness DSH, чтобы два harness не мешали друг другу.
-- **Сопоставление сессий (прямое сопоставление по sessionId)**: у каждого чата Copilot на диске есть уникальный файл `workspaceStorage/<хеш>/chatSessions/<sessionId>.jsonl` (имя файла — это sessionId). Расширение строит взаимно однозначное сопоставление «чат → сессия DSH» с ключом `m-<sessionId>`:
-  - не первый ход: чат-файл опознаётся по условию «последний вопрос в файле == предыдущий вопрос текущего транскрипта» (предыдущий ход неизбежно уже записан на диск — гонок и ожидания нет);
-  - первый ход: новый файл чата в этот момент содержит только метаданные, поэтому текущим чатом сразу считается «пустой файл чата, созданный за последние 60 секунд»;
-  - поддерживаются Windows / macOS / Linux, а также разные каталоги пользовательских данных vscode-server (Remote-SSH / WSL / Dev Containers), приоритет отдаётся текущей рабочей области;
-  - запасной вариант: в редких случаях вроде гонки при записи запроса на диск используется хеш первого вопроса вместе с проверкой транскрипта, чтобы не перепутать сессии.
-- **Инкрементальная синхронизация (экономия токенов)**: DSH сам воспроизводит уже отвеченное, поэтому расширение отправляет только «новое после последнего ответа DSH» — в непрерывном диалоге уходит только новый вопрос; при переключении на другую модель и обратно внешние вопросы-ответы досылаются с меткой `【Copilot 其他模型回答】`.
-- **Чистая обратная запись**: обычный запрос к DSH в продолжающемся диалоге больше не получает префикс `用户：`; обёртка `【历史对话上下文】/【当前提问】` используется только когда нужно передать историю. Ответ Copilot больше не показывает префикс-заглушку `⏳ 已提交给 DeepSeek Harness…`, вместо него используется невидимая метка происхождения.
-- **Изображения и визуальный ввод**: изображения в текущем сообщении пользователя (PNG/JPEG/WebP/GIF) пересылаются как image part запроса к DSH; изображения из истории хранит сама сессия DSH. Если старая версия DSH не принимает изображения, расширение автоматически откатывается к чистому тексту и сообщает об этом в ответе. Вопрос только с изображением получает заполнитель `[图片]`, чтобы не сбить сопоставление сессий.
-- **Восстановление недействительной сессии**: если сопоставленная сессия DSH удалена или недоступна, мост создаёт новую сессию DSH, воспроизводит в ней текущий контекст и обновляет сопоставление, чтобы текущий диалог не завис навсегда.
-- **Дедупликация двойной доставки**: VS Code доставляет один и тот же вопрос дважды (голый вопрос + вариант с контекстом); расширение распознаёт его как одну задачу, выполняет один раз, а второму потоку просто повторяет тот же ответ.
-- **Поддержка параллельной работы**: когда несколько чатов одновременно используют модели DSH, каждый чат независимо находит свою сессию и получает ответ параллельно; расширение мемоизирует и кэширует обнаружение запуска и разбор файлов, чтобы параллельные запросы не замедляли друг друга.
+- **Noise filtering**: each message VS Code passes to the model may contain `<instructions>` wrappers (references to .copilot/instructions, AGENTS.md), `<prompt>` with the real question, `<userMemory>/<sessionMemory>` memory blocks, and so on. The extension extracts only the real question and memory text — DSH's own harness is responsible for organizing context, so the two harnesses do not get in each other's way.
+- **Session mapping (direct by sessionId)**: every Copilot chat has a unique file on disk, `workspaceStorage/<hash>/chatSessions/<sessionId>.jsonl` (the file name is the sessionId). The extension builds a one-to-one “chat → DSH session” mapping keyed by `m-<sessionId>`:
+  - non-first turn: the chat file is identified by “the last question in the file == the previous question of the current transcript” (the previous turn is necessarily already on disk — no races or waiting);
+  - first turn: a new chat file at that moment contains only metadata, so the current chat is identified as “an empty chat file created in the last 60 seconds”;
+  - Windows / macOS / Linux are supported, as are the various user-data directories of vscode-server (Remote-SSH / WSL / Dev Containers), with the current workspace preferred;
+  - fallback: in rare cases such as a race when writing the request to disk, a hash of the first question together with a transcript check is used so sessions cannot be confused.
+- **Incremental synchronization (token savings)**: DSH replays what it already answered itself, so the extension sends only “what is new after the last DSH answer” — in an ongoing dialogue only the new question is sent; when switching to another model and back, external questions and answers are appended with the `【Copilot 其他模型回答】` provenance label.
+- **Clean write-back**: a regular request to DSH in an ongoing dialogue no longer gets the `用户：` prefix; the `【历史对话上下文】/【当前提问】` wrapper is used only when history needs to be passed. A Copilot answer no longer shows the `⏳ 已提交给 DeepSeek Harness…` placeholder prefix; an invisible provenance marker is used instead.
+- **Images and visual input**: images in the current user message (PNG/JPEG/WebP/GIF) are forwarded as image parts of the DSH request; images from history are kept by the DSH session itself. If an older DSH version rejects images, the extension automatically falls back to plain text and reports this in the answer. An image-only question gets the `[图片]` placeholder so that session mapping does not break.
+- **Invalid-session recovery**: if the mapped DSH session was deleted or is unavailable, the bridge creates a new DSH session, replays the current context into it, and updates the mapping so the current dialogue does not hang forever.
+- **Dual-delivery deduplication**: VS Code delivers the same question twice (bare question + context variant); the extension recognizes it as one task, executes it once, and simply replays the same answer to the second stream.
+- **Parallel operation**: when several chats use DSH models at the same time, each chat independently finds its session and receives its answer in parallel; the extension memoizes and caches launch detection and file parsing so parallel requests do not slow each other down.
 
 ---
 
-## 🌱 Заявление о статусе версий
+## 🌱 Version status statement
 
-**Начиная с 1.0.0 версия официальная; 1.0.1 добавляет поддержку официальной десктопной версии для Windows; 1.0.2 поддерживает Remote-SSH / Dev Containers; 1.1.0 позволяет пройти вход в аккаунт DeepSeek из удалённой панели в локальном браузере; 1.1.1 исправляет кнопку копирования в панели (буфер обмена через хост); 1.1.2 поддерживает пользовательские каталоги установки десктопной версии (например, E:\DSH); 1.1.3 защищает сопутствующие плагины от удаления и добавляет резервную обработку файловых ссылок-якорей**: обе линии возможностей — «Оригинальное окно» (панель) и мост Copilot — давно используются автором и покрыты регрессионными тестами; все возможности реализованы полностью и работают:
+**2.0.0 adds active VS Code editor context and makes English the primary project and documentation language; starting with 1.0.0 the version is official; 1.0.1 adds support for the official Windows desktop app; 1.0.2 supports Remote-SSH / Dev Containers; 1.1.0 lets you sign in to a DeepSeek account from a remote panel in the local browser; 1.1.1 fixes the panel copy button (clipboard through the host); 1.1.2 supports custom install directories of the desktop app (for example, E:\DSH); 1.1.3 protects companion plugins from removal and adds fallback handling for anchor file links**: both feature lines — “Original window” (panel) and the Copilot bridge — have long been used by the author and are covered by regression tests; all features are fully implemented and working:
 
-- Две линии возможностей: **Оригинальное окно** (встраивание веб-интерфейса DSH без изменений в боковую панель / вкладку редактора) и **мост Copilot** (регистрация DSH как чат-модели VS Code) — мост продолжает следить за эволюцией моделей DeepSeek и версий dsh; при несовпадении он явно предупреждает в расширении, а не деградирует молча;
-- Приглашаем всех тестировать и использовать расширение в разных операционных системах (Windows / macOS / Linux, а также в удалённых сценариях Remote-SSH, WSL, Dev Containers);
-- Если возникли проблемы, сообщайте о них в [GitHub Issues](https://github.com/nnoskov/DSH-for-VS-Code/issues); автор постарается ответить и улучшить расширение;
-- Ещё раз подчеркнём: **мост Copilot не влияет на режим «Оригинальное окно»** — панель всегда точно отображает веб-интерфейс DSH, ничего не внедряет, не изменяет и не перехватывает на странице, а также не вмешивается в вашу разработку плагинов DSH и настройку интерфейса. (Единственные два исключения — два отключаемых сопутствующих плагина: исправляющий горячие клавиши буфера обмена macOS `dsh-webview-clipboard` и перенаправляющий файловые ссылки диалога в проводник VS Code `dsh-vscode-file-links`; оба поставляются вместе с расширением и отключаются одним кликом.)
+- Two feature lines: **Original window** (embedding the unchanged DSH web interface in a sidebar / editor tab) and the **Copilot bridge** (registering DSH as a VS Code chat model) — the bridge keeps following DeepSeek model and dsh version evolution; on a mismatch it warns explicitly in the extension instead of degrading silently;
+- Everyone is welcome to test and use the extension on different operating systems (Windows / macOS / Linux, and in remote scenarios: Remote-SSH, WSL, Dev Containers);
+- If you run into problems, report them in [GitHub Issues](https://github.com/nnoskov/DSH-for-VS-Code/issues); the author will try to respond and improve the extension;
+- To reiterate: **the Copilot bridge does not affect the “Original window” mode** — the panel always displays the DSH web interface faithfully, injects nothing, changes nothing and intercepts nothing on the page, and does not interfere with your DSH plugin development or UI setup. (The only two exceptions are two optional companion plugins: `dsh-webview-clipboard`, which fixes macOS clipboard shortcuts, and `dsh-vscode-file-links`, which redirects dialog file links to the VS Code Explorer; both ship with the extension and can be disabled with one click.)
 
 ---
 
-## 🔧 Установка из исходников (режим разработки)
+## 🔧 Install from source (development mode)
 
-Это расширение написано на чистом JavaScript: npm install и компиляция не требуются:
+This extension is written in plain JavaScript: no npm install or compilation is required:
 
 ```bash
 git clone https://github.com/nnoskov/DSH-for-VS-Code.git
 code DSH-for-VS-Code
 ```
 
-В VS Code нажмите `F5`, чтобы открыть окно хоста разработки расширений, затем откройте в нём папку вашего проекта. Собственная сборка и установка:
+In VS Code, press `F5` to open an Extension Development Host window, then open your project folder there. To build and install your own package:
 
 ```bash
 npx --yes @vscode/vsce package --allow-missing-repository
-code --install-extension deepseek-harness-vscode-<версия>.vsix
+code --install-extension deepseek-harness-vscode-<version>.vsix
 ```
 
-## Предварительные требования и известные ограничения
+## Prerequisites and known limitations
 
-- **Предварительные требования**: установленный DeepSeek Harness. Расширение автоматически распознаёт все три варианта; также можно указать полный путь в `dshPanel.dshCommand`: ① глобальная установка `npm install -g @deepseek-ai/dsh`; ② `npx @deepseek-ai/dsh`; ③ **официальная десктопная версия для Windows** (с v1.0.1 автоматически обнаруживается её встроенный CLI, npm/Node не нужны). В стандартных заголовках ответа DSH не заданы `X-Frame-Options` / строгий CSP, поэтому страница нормально встраивается через iframe.
-- **Известные ограничения**: фронтенд DSH при нескольких экземплярах webview в VS Code работает как singleton (в обычном браузере несколько экземпляров работают нормально; это проблема на уровне реализации фронтенда DSH), поэтому вкладка и боковая панель пока не могут загружать DSH одновременно. Расширение обходит это стратегией «одно активное представление» (при открытии вкладки боковая панель автоматически уступает, показывая заглушку, а после её закрытия восстанавливается). В Remote-SSH / Dev Containers адреса проброса вкладки и боковой панели могут совпасть на одном клиентском порту (одинаковый origin), тогда этот приём изоляции не срабатывает, но «одно активное представление» продолжает действовать.
+- **Prerequisites**: an installed DeepSeek Harness. The extension automatically detects all three variants; you can also set a full path in `dshPanel.dshCommand`: ① a global install with `npm install -g @deepseek-ai/dsh`; ② `npx @deepseek-ai/dsh`; ③ the **official Windows desktop app** (since v1.0.1 its bundled CLI is detected automatically; npm/Node are not needed). DSH's standard response headers do not set `X-Frame-Options` / a strict CSP, so the page embeds normally via an iframe.
+- **Known limitations**: the DSH frontend behaves as a singleton with multiple webviews in VS Code (multiple instances work fine in a regular browser; this is a DSH frontend implementation issue), so the editor tab and the sidebar cannot load DSH at the same time yet. The extension works around this with a “single active view” strategy (opening the tab makes the sidebar yield automatically by showing a placeholder, and closing the tab restores the sidebar). In Remote-SSH / Dev Containers, the tab and sidebar forward addresses may coincide on the same client port (same origin), in which case this isolation trick does not apply, but “single active view” still does.

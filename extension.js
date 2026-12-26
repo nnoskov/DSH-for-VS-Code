@@ -2206,6 +2206,11 @@ const FILE_LINK_PLUGIN_NAME = 'dsh-vscode-file-links';
 // 浏览器窗口（DeepSeek 账号登录正是这条路径），由插件把链接交给宿主的
 // vscode.env.openExternal，在客户端（如 WSL/Remote 下的 Windows 本机）浏览器打开。
 const OPEN_EXTERNAL_PLUGIN_NAME = 'dsh-vscode-open-external';
+// Bundled active-editor context plugin (source in dsh-plugins/, written directly into
+// the DSH web profile without npm): on the first step of each turn its Host half reads
+// the state file written by this extension and provides the active VS Code file,
+// cursor, selection and unsaved buffer to the model as a system-reminder.
+const ACTIVE_EDITOR_PLUGIN_NAME = 'dsh-vscode-active-editor';
 // 插件源码所在目录（打包进 .vsix，运行时按单一源头读取，避免模板字面量转义问题）。
 const BUNDLED_PLUGINS_DIR = 'dsh-plugins';
 // DSH 页面（iframe）与 webview 之间的握手 / 转发协议标识。
@@ -2450,7 +2455,9 @@ function readBundledPluginFiles(name) {
   const rels = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'];
   const files = {};
   for (const rel of rels) {
-    files[rel] = fs.readFileSync(path.join(base, rel), 'utf8');
+    const file = path.join(base, rel);
+    // Host-only bundled plugins have no client.js (for example, the active-editor plugin).
+    if (fs.existsSync(file)) files[rel] = fs.readFileSync(file, 'utf8');
   }
   return files;
 }
@@ -2577,6 +2584,37 @@ async function ensureOpenExternalPlugin(profileDir) {
 }
 
 /**
+ * Files of the bundled active-editor context plugin dsh-vscode-active-editor (Host-only).
+ * @returns {Record<string, string>} Relative path -> file contents
+ */
+function activeEditorPluginFiles() {
+  return readBundledPluginFiles(ACTIVE_EDITOR_PLUGIN_NAME);
+}
+
+/** Version of the bundled active-editor context plugin (single source: its own package.json). */
+function activeEditorPluginVersion() {
+  try {
+    return JSON.parse(activeEditorPluginFiles()['package.json']).version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/**
+ * Ensure the bundled plugin dsh-vscode-active-editor is on disk and declared (without npm).
+ * @returns {Promise<boolean>} Whether anything was added, upgraded or repaired (true means dsh web must be restarted).
+ */
+async function ensureActiveEditorPlugin(profileDir) {
+  return ensureBundledPlugin(
+    profileDir,
+    ACTIVE_EDITOR_PLUGIN_NAME,
+    activeEditorPluginVersion(),
+    activeEditorPluginFiles,
+    'DSH active editor context plugin'
+  );
+}
+
+/**
  * 工作区文件链接的点击行为配置。
  * @returns {'revealAndOpen'|'revealOnly'|'off'}
  */
@@ -2627,6 +2665,15 @@ async function ensureDshPlugins() {
     // 可经 dshPanel.installOpenExternalPlugin 关闭。
     if (cfg().get('dshPanel.installOpenExternalPlugin', true)) {
       if (await ensureOpenExternalPlugin(profileDir)) {
+        changed = true;
+      }
+    }
+    // Bundled active-editor context plugin (Host-only, written directly without npm):
+    // on the first step of each DSH turn it injects the active VS Code file/selection
+    // as a system-reminder. When disabled, we stop writing state and do not install it;
+    // an already installed plugin stays silent because no state file is available.
+    if (activeEditorContextEnabled()) {
+      if (await ensureActiveEditorPlugin(profileDir)) {
         changed = true;
       }
     }
@@ -2886,7 +2933,7 @@ async function preparePanelHtml(isTab) {
   const pluginInstalled = await ensureDshPlugins();
   if (pluginInstalled && (await checkUrl(getUrl()))) {
     // 服务已在运行但插件刚装上/被修复，需重启 dsh web 才加载。
-    vscode.window.showInformationMessage('已自动安装/更新或修复 DSH 配套插件（dsh-drop-caret / dsh-webview-clipboard / dsh-vscode-file-links / dsh-vscode-open-external）。这些插件可能被 dsh plugin 命令清理过（Issue #31），请点击面板顶部的「重启 dsh web」使其生效。');
+    vscode.window.showInformationMessage('DSH companion plugins were installed, updated, or repaired (dsh-drop-caret / dsh-webview-clipboard / dsh-vscode-file-links / dsh-vscode-open-external / dsh-vscode-active-editor). These plugins may have been removed by a `dsh plugin` command (Issue #31). Click "Restart dsh web" at the top of the panel to apply them.');
   }
 
   const ok = await ensureRunningOnce();
@@ -4777,9 +4824,276 @@ async function authStatusText() {
   return '令牌已捕获，Cookie 换发中/失败（' + mode + '受管代理 ' + s.proxy + '）';
 }
 
+// =====================================================================
+// Active editor context (read by the companion Host plugin dsh-vscode-active-editor)
+//
+// The extension host reads vscode.window.activeTextEditor directly and writes a small
+// snapshot to $DSH_HOME/vscode-active-editor/<pid>.json (one file per VS Code window).
+// On the first step of each turn, the DSH Host plugin reads the snapshot of the live
+// window matching the Session working directory and appends a system-reminder through
+// the public agent/pre-step channel.
+// =====================================================================
+const ACTIVE_EDITOR_STATE_SUBDIR = 'vscode-active-editor';
+const ACTIVE_EDITOR_SELECTED_TEXT_LIMIT = 4000;
+const ACTIVE_EDITOR_BUFFER_TEXT_LIMIT = 12000;
+// Writer for this window (cleans up the state file and listeners when disabled or deactivated).
+let activeEditorContextRuntime = null;
+
+/** Whether active editor context is enabled (enabled by default). */
+function activeEditorContextEnabled() {
+  try {
+    return cfg().get('dshPanel.activeEditorContext', true) !== false;
+  } catch {
+    return true;
+  }
+}
+
+function activeEditorStateDir() {
+  return path.join(dshHomeDir(), ACTIVE_EDITOR_STATE_SUBDIR);
+}
+
+function activeEditorStateFile(pid = process.pid) {
+  return path.join(activeEditorStateDir(), String(pid) + '.json');
+}
+
+/** Truncate editor text to a UTF-16 length limit and keep a truncated flag. */
+function clipEditorText(value, limit) {
+  const text = value == null ? '' : String(value);
+  if (text.length <= limit) return { text, truncated: false };
+  return { text: text.slice(0, limit), truncated: true };
+}
+
+/**
+ * Build an active editor snapshot (pure function, easy to unit-test).
+ * It stores only metadata the model needs plus bounded buffer/selection text, never an
+ * entire unmodified file.
+ * @param {any} editor vscode.TextEditor | undefined
+ * @param {any[]|undefined} folders vscode.WorkspaceFolder[]
+ * @returns {object|null}
+ */
+function snapshotActiveEditor(editor, folders) {
+  if (!editor || !editor.document) return null;
+  const doc = editor.document;
+  const uri = doc.uri || {};
+  const scheme = typeof uri.scheme === 'string' ? uri.scheme : 'file';
+  const fsPath = typeof uri.fsPath === 'string' ? uri.fsPath : (typeof doc.fileName === 'string' ? doc.fileName : '');
+  const untitled = scheme === 'untitled';
+  const selection = editor.selection || null;
+  const start = selection && selection.start ? selection.start : null;
+  const end = selection && selection.end ? selection.end : null;
+  const active = selection && selection.active ? selection.active : (start || { line: 0, character: 0 });
+  const nonEmpty = !!selection && (typeof selection.isEmpty === 'boolean'
+    ? !selection.isEmpty
+    : !!(start && end && (start.line !== end.line || start.character !== end.character)));
+  const selected = nonEmpty ? clipEditorText((() => {
+    try { return doc.getText(selection); } catch { return ''; }
+  })(), ACTIVE_EDITOR_SELECTED_TEXT_LIMIT) : { text: '', truncated: false };
+  // Unsaved changes and untitled files have no up-to-date content on disk, so provide
+  // the current buffer to the model. For ordinary unmodified files only the path is
+  // reported; DSH file tools can read the contents on demand and save context tokens.
+  const dirty = !!doc.isDirty;
+  const buffer = (dirty || untitled) && !nonEmpty ? clipEditorText((() => {
+    try { return doc.getText(); } catch { return ''; }
+  })(), ACTIVE_EDITOR_BUFFER_TEXT_LIMIT) : { text: '', truncated: false };
+  const folderPaths = (folders || [])
+    .map((f) => f && f.uri && f.uri.fsPath)
+    .filter((p) => typeof p === 'string' && p !== '');
+  let relativePath = '';
+  if (fsPath && !untitled) {
+    let bestRoot = '';
+    for (const folder of folderPaths) {
+      if (isInsideFolder(fsPath, folder) && folder.length > bestRoot.length) bestRoot = folder;
+    }
+    if (!bestRoot) bestRoot = folderPaths[0] || getWorkspaceDir();
+    try {
+      relativePath = path.relative(bestRoot, fsPath).replace(/\\/g, '/');
+    } catch {
+      relativePath = '';
+    }
+  }
+  return {
+    untitled,
+    uriScheme: scheme,
+    fileName: untitled ? (doc.fileName || 'Untitled') : (path.basename(fsPath) || doc.fileName || ''),
+    absolutePath: untitled ? '' : fsPath,
+    relativePath,
+    languageId: doc.languageId || '',
+    line: active.line + 1,
+    column: active.character + 1,
+    selection: selection && start && end ? {
+      nonEmpty,
+      startLine: start.line + 1,
+      startColumn: start.character + 1,
+      endLine: end.line + 1,
+      endColumn: end.character + 1
+    } : null,
+    selectedText: selected.text,
+    selectedTextTruncated: selected.truncated,
+    bufferText: buffer.text,
+    bufferTextTruncated: buffer.truncated,
+    dirty
+  };
+}
+
+/**
+ * Contents of one VS Code window's state file (pure function).
+ * @param {any} editor
+ * @param {any[]|undefined} folders
+ * @param {number} [now]
+ * @param {number} [pid]
+ */
+function buildActiveEditorState(editor, folders, now = Date.now(), pid = process.pid) {
+  const roots = (folders || [])
+    .map((f) => f && f.uri && f.uri.fsPath)
+    .filter((p) => typeof p === 'string' && p !== '');
+  if (roots.length === 0) roots.push(os.homedir());
+  return {
+    version: 1,
+    pid,
+    updatedAt: now,
+    workspaceRoots: roots,
+    active: snapshotActiveEditor(editor, folders)
+  };
+}
+
+/**
+ * Start writing this window's active editor state: event-driven, debounced, serial
+ * atomic writes. The state file lives in the local user directory; the DSH Host plugin
+ * filters live windows by PID.
+ */
+function startActiveEditorContext() {
+  if (activeEditorContextRuntime) return;
+  const stateDir = activeEditorStateDir();
+  const stateFile = activeEditorStateFile(process.pid);
+  // Use a unique temp file per start so quickly toggling the setting cannot clobber another writer.
+  const tmpFile = stateFile + '.' + Math.random().toString(36).slice(2) + '.tmp';
+  let stopped = false;
+  let timer = null;
+  let warned = false;
+  let chain = Promise.resolve();
+
+  const writeNow = async () => {
+    if (stopped) return;
+    let payload;
+    try {
+      payload = buildActiveEditorState(
+        vscode.window.activeTextEditor,
+        vscode.workspace.workspaceFolders,
+        Date.now(),
+        process.pid
+      );
+    } catch {
+      return;
+    }
+    try {
+      await fs.promises.mkdir(stateDir, { recursive: true });
+      if (stopped) return;
+      await fs.promises.writeFile(tmpFile, JSON.stringify(payload), 'utf8');
+      if (stopped) {
+        await fs.promises.rm(tmpFile, { force: true }).catch(() => {});
+        return;
+      }
+      await fs.promises.rename(tmpFile, stateFile);
+      // If disabled and immediately re-enabled, the old runtime's cleanup must not delete the new runtime's state.
+      if (stopped && !activeEditorContextRuntime) await fs.promises.rm(stateFile, { force: true }).catch(() => {});
+    } catch (e) {
+      if (!warned) {
+        warned = true;
+        console.warn('[DeepSeek Harness] Failed to write active editor context state:', e && e.message ? e.message : e);
+      }
+    }
+  };
+  const enqueue = () => {
+    chain = chain.then(writeNow, writeNow);
+  };
+  const schedule = (delay = 150) => {
+    if (stopped) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      enqueue();
+    }, delay);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  };
+
+  const disposables = [];
+  const listen = (register, handler) => {
+    if (typeof register !== 'function') return;
+    try {
+      const d = register(handler);
+      if (d) disposables.push(d);
+    } catch {
+      // VS Code API unavailable: this event source needs no listener.
+    }
+  };
+  listen(vscode.window.onDidChangeActiveTextEditor, () => schedule(60));
+  listen(vscode.window.onDidChangeTextEditorSelection, () => schedule(160));
+  // When two windows share a workspace, prefer the one that most recently gained focus.
+  listen(vscode.window.onDidChangeWindowState, (state) => {
+    if (state && state.focused) schedule(0);
+  });
+  listen(vscode.workspace.onDidChangeTextDocument, (e) => {
+    try {
+      const active = vscode.window.activeTextEditor;
+      if (e && active && e.document === active.document) schedule(200);
+    } catch {
+      // Ignore transient document events.
+    }
+  });
+  listen(vscode.workspace.onDidChangeWorkspaceFolders, () => schedule(60));
+
+  const runtime = {
+    stateFile,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      for (const d of disposables) {
+        try { d.dispose && d.dispose(); } catch { /* ignore */ }
+      }
+      chain = chain.then(
+        () => {
+          if (!activeEditorContextRuntime) return fs.promises.rm(stateFile, { force: true }).catch(() => {});
+        },
+        () => {
+          if (!activeEditorContextRuntime) return fs.promises.rm(stateFile, { force: true }).catch(() => {});
+        }
+      );
+    }
+  };
+  activeEditorContextRuntime = runtime;
+  // Write an initial state immediately on activation (without waiting for an event).
+  enqueue();
+}
+
+function stopActiveEditorContext() {
+  const runtime = activeEditorContextRuntime;
+  if (!runtime) return;
+  activeEditorContextRuntime = null;
+  runtime.stop();
+}
+
+function syncActiveEditorContext() {
+  if (activeEditorContextEnabled()) startActiveEditorContext();
+  else stopActiveEditorContext();
+}
+
 function activate(context) {
   gContext = context;
   registerDshModelProvider(context);
+  // Active editor (file/cursor/selection/unsaved buffer) -> context channel of the DSH Host plugin.
+  syncActiveEditorContext();
+  if (typeof vscode.workspace.onDidChangeConfiguration === 'function') {
+    const activeEditorCfgSub = vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e && typeof e.affectsConfiguration === 'function' && e.affectsConfiguration('dshPanel.activeEditorContext')) {
+        syncActiveEditorContext();
+      }
+    });
+    if (activeEditorCfgSub) context.subscriptions.push(activeEditorCfgSub);
+  }
 
   const provider = {
     resolveWebviewView(view) {
@@ -5016,6 +5330,7 @@ function activate(context) {
 }
 
 function deactivate() {
+  stopActiveEditorContext();
   // 扩展停用时，按配置决定是否结束由本扩展启动的 dsh 进程。
   const killOnDispose = cfg().get('dshPanel.killOnDispose', true);
   if (killOnDispose && managedChild) {
@@ -5056,6 +5371,19 @@ module.exports.__internals = {
   ensureOpenExternalPlugin,
   OPEN_EXTERNAL_PLUGIN_NAME,
   OPEN_EXTERNAL_PLUGIN_SOURCE,
+  activeEditorPluginFiles,
+  activeEditorPluginVersion,
+  ensureActiveEditorPlugin,
+  ACTIVE_EDITOR_PLUGIN_NAME,
+  ACTIVE_EDITOR_SELECTED_TEXT_LIMIT,
+  ACTIVE_EDITOR_BUFFER_TEXT_LIMIT,
+  snapshotActiveEditor,
+  buildActiveEditorState,
+  activeEditorStateDir,
+  activeEditorStateFile,
+  activeEditorContextEnabled,
+  startActiveEditorContext,
+  stopActiveEditorContext,
   buildIframeHtml,
   handleWebviewMessage,
   resolveWorkspaceTarget,

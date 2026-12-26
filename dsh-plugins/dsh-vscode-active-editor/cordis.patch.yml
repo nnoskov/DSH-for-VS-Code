@@ -1,0 +1,5 @@
+# dsh-vscode-active-editor bundle patch: one insert registering the Host half.
+# The row name must match the npm package name and the Host module's exported `name`.
+- insert:
+    - id: vscode-active-editor
+      name: 'dsh-vscode-active-editor'

@@ -1,8 +1,8 @@
 {
   "name": "deepseek-harness-vscode",
-  "displayName": "DeepSeek Harness for VSCode",
-  "description": "在 VS Code 侧栏或标签页打开 DeepSeek Harness，也可通过 Copilot Chat 使用 DSH 模型。1.1.4–1.1.8 改进 Copilot 回写、图片转发与失效会话恢复、DSH 0.3 面板、远程设置与认证恢复。",
-  "version": "1.1.8",
+  "displayName": "DSH for VS Code",
+  "description": "Open DeepSeek Harness in a VS Code sidebar or tab, or use DSH models through Copilot Chat. 2.0 adds active VS Code editor context and English-first documentation and settings UI, while keeping the Copilot bridge, remote mode and authentication improvements from 1.1.x.",
+  "version": "2.0.0",
   "publisher": "vithrive",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -40,42 +40,42 @@
           "type": "string",
           "default": "http://127.0.0.1:3080",
           "scope": "machine-overridable",
-          "description": "DeepSeek Harness Web GUI 地址（以扩展宿主视角；Remote-SSH 窗口中的 127.0.0.1 指服务器）"
+          "description": "DeepSeek Harness Web GUI address as seen by the extension host. In a Remote-SSH window, 127.0.0.1 refers to the remote server."
         },
         "dshPanel.host": {
           "type": "string",
           "default": "127.0.0.1",
-          "description": "自动启动 dsh 时绑定的主机地址"
+          "description": "Host address to bind when automatically starting dsh."
         },
         "dshPanel.port": {
           "type": "number",
           "default": 3080,
-          "description": "自动启动 dsh 时监听的端口"
+          "description": "Port to listen on when automatically starting dsh."
         },
         "dshPanel.autoStart": {
           "type": "boolean",
           "default": true,
-          "description": "检测到 DSH 未运行时，是否自动执行 dsh web 启动它"
+          "description": "Automatically run `dsh web` when DSH is detected as not running."
         },
         "dshPanel.autoRegisterWorkspace": {
           "type": "boolean",
           "default": true,
-          "description": "是否把 VS Code 当前工作区自动注册为 DSH 工作区（新会话默认使用该工作区）"
+          "description": "Automatically register the current VS Code workspace as a DSH workspace (new sessions use it by default)."
         },
         "dshPanel.openSystemBrowser": {
           "type": "boolean",
           "default": false,
-          "description": "扩展启动 dsh web 时是否保留弹系统浏览器的旧行为（默认关闭：新版 dsh web 的浏览器认证由扩展自动完成，面板内即用）"
+          "description": "Keep the legacy behavior of opening the system browser when the extension starts `dsh web`. Off by default: the extension completes browser authentication for the panel automatically."
         },
         "dshPanel.installClipboardPlugin": {
           "type": "boolean",
           "default": true,
-          "description": "自动安装内置 dsh-webview-clipboard 插件（v0.3.0 起：跨平台把面板内 navigator.clipboard.writeText 经宿主中继写入剪贴板，修复复制按钮静默失效；并修复 macOS 面板内复制/粘贴等编辑快捷键失效）。若怀疑影响 dsh web 启动可关闭后对比"
+          "description": "Automatically install the bundled dsh-webview-clipboard plugin (since v0.3.0): relays navigator.clipboard.writeText from the panel to the host clipboard on all platforms, fixing silent copy-button failures, and restores macOS editing shortcuts such as copy/paste inside the panel. Disable to compare if you suspect it affects `dsh web` startup."
         },
         "dshPanel.installOpenExternalPlugin": {
           "type": "boolean",
           "default": true,
-          "description": "自动安装内置 dsh-vscode-open-external 插件（v1.1.0 起）：面板内 DSH 页面里的 window.open（典型：DeepSeek 账号登录的授权页）改为在本机系统浏览器打开——Remote-SSH / Remote-WSL 场景下由客户端（如 Windows）浏览器打开，解决远端没有图形浏览器时无法登录的问题"
+          "description": "Automatically install the bundled dsh-vscode-open-external plugin (since v1.1.0): window.open calls in the DSH panel (typically the DeepSeek account sign-in page) open in the local system browser instead. In Remote-SSH / Remote-WSL the client browser (for example, Windows) is used, so sign-in works even when the remote has no graphical browser."
         },
         "dshPanel.workspaceFileLinkAction": {
           "type": "string",
@@ -86,77 +86,82 @@
             "off"
           ],
           "enumDescriptions": [
-            "点击 DSH 对话里的工作区文件/文件夹链接时，在 VS Code 资源管理器中定位并打开（文件打开编辑器，文件夹仅定位）",
-            "只在本窗口的 VS Code 资源管理器中定位并选中，不额外打开编辑器",
-            "不接管：保持 DSH 自身行为（在 DSH 侧边栏打开）。此时也不会安装配套插件 dsh-vscode-file-links"
+            "Open the workspace file/folder link from a DSH conversation in the VS Code Explorer: files open in the editor, folders are only revealed.",
+            "Only reveal and select the target in this window's VS Code Explorer without opening an editor.",
+            "Do not take over: keep DSH's own behavior (open in the DSH sidebar). The companion dsh-vscode-file-links plugin is not installed in this mode."
           ],
-          "description": "DSH 对话里的工作区文件/文件夹链接点击行为（自动安装配套插件 dsh-vscode-file-links 实现）。只有目标位于当前 VS Code 工作区内且真实存在时才接管，否则保持 DSH 侧边栏打开；按住 Ctrl/Cmd/Shift/Alt 点击可临时走 DSH 侧边栏"
+          "description": "Behavior when clicking workspace file/folder links in DSH conversations (implemented by the bundled dsh-vscode-file-links plugin). The extension takes over only when the target exists and is inside the current VS Code workspace; otherwise DSH keeps opening it in its own sidebar. Hold Ctrl/Cmd/Shift/Alt while clicking to temporarily use DSH's sidebar."
+        },
+        "dshPanel.activeEditorContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically provide the active VS Code editor to DSH as context: file path, language, cursor/selection, selected text, and the current buffer of unsaved or untitled files (length-limited). The companion Host plugin dsh-vscode-active-editor injects a system-reminder at the start of a turn when the snapshot changed; when disabled, no state is written and the plugin is not installed."
         },
         "dshPanel.autoInstallDsh": {
           "type": "boolean",
           "default": true,
-          "description": "检测到当前环境（含远程服务器）未安装 dsh 时，是否提示并代为安装（npm install -g @deepseek-ai/dsh）。注：官网 Windows 桌面版会被自动识别，不会走到这里"
+          "description": "When dsh is not installed in the current environment (including remote servers), prompt and install it via npm install -g @deepseek-ai/dsh. The official Windows desktop app is detected automatically and does not use this path."
         },
         "dshPanel.dshCommand": {
           "type": "string",
           "default": "dsh",
-          "description": "dsh 命令（默认从 PATH 解析；未找到时自动尝试官网 Windows 桌面版内置 CLI 与 npx。如需强制指定完整路径，例如 C:\\Users\\you\\AppData\\Roaming\\npm\\dsh.cmd 或 <桌面版安装目录>\\resources\\runtime\\cli\\bin\\dsh.cmd）"
+          "description": "dsh command. Resolved from PATH by default; if not found, falls back to the official Windows desktop app's bundled CLI and npx. To force a full path, use e.g. C:\\Users\\you\\AppData\\Roaming\\npm\\dsh.cmd or <Desktop install dir>\\resources\\runtime\\cli\\bin\\dsh.cmd."
         },
         "dshPanel.remoteAuthProxy": {
           "type": "boolean",
           "default": true,
-          "description": "Remote-SSH / Dev Containers 等真远程窗口下是否启用受管认证代理（默认启用）：扩展在服务器回环起代理并经端口转发交给 webview，使面板与 Copilot 桥接免登录。代理只监听服务器回环，但同机的其他用户若枚举到该端口，可借它访问你的 DSH（绕过启动令牌）。多用户共享服务器建议关闭，此时面板会给出浏览器认证引导"
+          "description": "Enable the managed authentication proxy in true remote windows such as Remote-SSH / Dev Containers (default on). The extension starts a proxy on the server loopback and exposes it to the webview through port forwarding, so the panel and Copilot bridge work without signing in. The proxy listens only on server loopback, but other users on the same machine who discover its port can access your DSH through it (bypassing the launch token). Recommended off on shared multi-user servers; the panel then shows browser-authentication guidance."
         },
         "dshPanel.killOnDispose": {
           "type": "boolean",
           "default": true,
-          "description": "扩展停用或 VS Code 关闭时，是否结束由本扩展启动的 dsh 进程（不影响你手动启动的 dsh）"
+          "description": "When the extension deactivates or VS Code closes, stop the dsh process started by this extension (manually started dsh instances are not affected)."
         },
         "dshPanel.chatAgentPreset": {
           "type": "string",
           "default": "",
-          "description": "DSH 模型会话创建时使用的 agent 预设（如 liangshen）；留空=DSH 设置里的默认预设"
+          "description": "Agent preset used when creating DSH model sessions (for example, liangshen). Leave empty to use the default preset from DSH settings."
         },
         "dshPanel.chatProvider": {
           "type": "string",
           "default": "",
-          "description": "DSH (DeepSeek Harness) 模型条目使用的模型提供方（provider id，需已在 DSH 设置中配置，如 deepseek-official）；留空=跟随 DSH 默认模型"
+          "description": "Model provider used by the DSH (DeepSeek Harness) model entries (a provider id configured in DSH settings, for example, deepseek-official). Leave empty to follow DSH's default model."
         },
         "dshPanel.chatModel": {
           "type": "string",
           "default": "",
-          "description": "DSH (DeepSeek Harness) 模型条目使用的模型 id（与 chatProvider 配合，如 deepseek-flash、deepseek-v4-pro）；留空=跟随 DSH 默认模型"
+          "description": "Model id used by the DSH (DeepSeek Harness) model entries (paired with chatProvider, for example, deepseek-flash, deepseek-v4-pro). Leave empty to follow DSH's default model."
         },
         "dshPanel.chatTimeoutMs": {
           "type": "number",
           "default": 900000,
-          "description": "单次任务最长等待时间（毫秒），超时后任务仍在 DSH 面板运行"
+          "description": "Maximum wait time for one task in milliseconds. When it expires, the task keeps running in the DSH panel."
         },
         "dshPanel.chatSyncLookbackMin": {
           "type": "number",
           "default": 60,
-          "description": "定位当前 Copilot 聊天时，扫描最近多少分钟内修改过的聊天会话文件"
+          "description": "How many recent minutes of chat session files to scan when locating the current Copilot chat."
         },
         "dshPanel.enableDshModel": {
           "type": "boolean",
           "default": true,
-          "description": "把 DSH 注册为 VS Code 聊天模型（模型选择器出现 DSH (DeepSeek Harness)），选中即由 DSH 解题"
+          "description": "Register DSH as a VS Code chat model (DSH (DeepSeek Harness) appears in the model picker). Selecting it lets DSH solve the task."
         },
         "dshPanel.debugModelMessages": {
           "type": "boolean",
           "default": false,
-          "description": "调试：把 VS Code 发给 DSH 模型的消息结构写入工作区 .dsh-debug/ 目录"
+          "description": "Debug: write the structure of messages VS Code sends to the DSH model into the workspace .dsh-debug/ directory."
         },
         "dshPanel.markForeignAssistant": {
           "type": "boolean",
           "default": true,
-          "description": "切回 DSH 模型补发中间对话时，是否给其他模型产出的回答加「【Copilot 其他模型回答】」产地标签（帮助 DSH 区分哪些回答不是它自己生成的）；关闭则不标注"
+          "description": "When switching back to DSH and replaying the conversation, add a 【Copilot other model answer】 provenance label to answers produced by other models (helps DSH distinguish them from its own). Turn off to omit the label."
         },
         "dshPanel.dshReasoningEffort": {
           "type": "string",
           "default": "",
           "enum": ["", "off", "low", "high", "max"],
-          "description": "DSH 模型的推理档位兜底配置（reasoningEffort）：off/low/high/max；聊天界面选择优先，此配置仅在界面未选择时生效；留空=跟随 DSH 默认档位"
+          "description": "Fallback reasoning effort for the DSH model (reasoningEffort): off/low/high/max. The chat UI selection takes priority; this setting applies only when the UI has no selection. Leave empty to follow DSH's default effort."
         }
       }
     },
@@ -181,39 +186,39 @@
     "commands": [
       {
         "command": "dshPanel.openInTab",
-        "title": "DeepSeek Harness: 在标签页中打开",
+        "title": "DeepSeek Harness: Open in Tab",
         "icon": "$(open-preview)"
       },
       {
         "command": "dshPanel.openInBrowser",
-        "title": "DeepSeek Harness: 在浏览器中打开",
+        "title": "DeepSeek Harness: Open in Browser",
         "icon": "$(globe)"
       },
       {
         "command": "dshPanel.refresh",
-        "title": "DeepSeek Harness: 刷新",
+        "title": "DeepSeek Harness: Refresh",
         "icon": "$(refresh)"
       },
       {
         "command": "dshPanel.restart",
-        "title": "DeepSeek Harness: 重启 dsh web",
+        "title": "DeepSeek Harness: Restart dsh web",
         "icon": "$(debug-restart)"
       },
       {
         "command": "dsh.sendSelection",
-        "title": "DeepSeek Harness: 发送选中内容到对话框"
+        "title": "DeepSeek Harness: Send selection to chat"
       },
       {
         "command": "dshPanel.resetChatMapping",
-        "title": "DeepSeek Harness: 重置 DSH 会话映射"
+        "title": "DeepSeek Harness: Reset DSH Session Mapping"
       },
       {
         "command": "dshPanel.chatStatus",
-        "title": "DeepSeek Harness: 检查 DSH 状态"
+        "title": "DeepSeek Harness: Check DSH Status"
       },
       {
         "command": "dshPanel.diagnoseModels",
-        "title": "DeepSeek Harness: 诊断 DSH 模型注册表"
+        "title": "DeepSeek Harness: Diagnose DSH Model Registry"
       }
     ],
     "menus": {
