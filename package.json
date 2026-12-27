@@ -196,39 +196,39 @@
     "commands": [
       {
         "command": "dshPanel.openInTab",
-        "title": "DeepSeek Harness: Open in Tab",
+        "title": "DSH: Open in Tab",
         "icon": "$(open-preview)"
       },
       {
         "command": "dshPanel.openInBrowser",
-        "title": "DeepSeek Harness: Open in Browser",
+        "title": "DSH: Open in Browser",
         "icon": "$(globe)"
       },
       {
         "command": "dshPanel.refresh",
-        "title": "DeepSeek Harness: Refresh",
+        "title": "DSH: Refresh",
         "icon": "$(refresh)"
       },
       {
         "command": "dshPanel.restart",
-        "title": "DeepSeek Harness: Restart dsh web",
+        "title": "DSH: Restart dsh web",
         "icon": "$(debug-restart)"
       },
       {
         "command": "dsh.sendSelection",
-        "title": "DeepSeek Harness: Send selection to chat"
+        "title": "DSH: Send selection to chat"
       },
       {
         "command": "dshPanel.resetChatMapping",
-        "title": "DeepSeek Harness: Reset DSH Session Mapping"
+        "title": "DSH: Reset DSH Session Mapping"
       },
       {
         "command": "dshPanel.chatStatus",
-        "title": "DeepSeek Harness: Check DSH Status"
+        "title": "DSH: Check DSH Status"
       },
       {
         "command": "dshPanel.diagnoseModels",
-        "title": "DeepSeek Harness: Diagnose DSH Model Registry"
+        "title": "DSH: Diagnose DSH Model Registry"
       }
     ],
     "menus": {

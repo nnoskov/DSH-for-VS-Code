@@ -161,7 +161,7 @@
 拖拽 / 右键发送是 `dsh-drop-caret` 最常用的能力，操作如下：
 
 1. 在 VS Code 中**框选住代码块 / 文字块**；
-2. **右键**，点击 **「DeepSeek Harness: Send selection to chat」**：
+2. **右键**，点击 **「DSH: Send selection to chat」**：
 
    ![右键菜单：发送选中内容到对话框](media/send-selection-menu.png)
 3. 代码块所在行数的链接（`路径:起始行-结束行`）就会被发送到对话框，插入在当前光标位置：
@@ -307,9 +307,9 @@ Copilot 会话中途切到其他自定义模型问答、再切回 DSH 模型时�
 
 | 命令 | 作用 |
 | --- | --- |
-| `DeepSeek Harness: Reset DSH Session Mapping` | 清空「聊天 → DSH 会话」映射，下次提问创建全新 DSH 会话 |
-| `DeepSeek Harness: Check DSH Status` | 查看 DSH 是否可达、模型提供方是否注册、当前模型配置 |
-| `DeepSeek Harness: Diagnose DSH Model Registry` | 导出模型注册表诊断数据（排查用） |
+| `DSH: Reset DSH Session Mapping` | 清空「聊天 → DSH 会话」映射，下次提问创建全新 DSH 会话 |
+| `DSH: Check DSH Status` | 查看 DSH 是否可达、模型提供方是否注册、当前模型配置 |
+| `DSH: Diagnose DSH Model Registry` | 导出模型注册表诊断数据（排查用） |
 
 > 取消等待不会杀掉 DSH 任务：任务会继续在 DSH 中运行，可到面板查看。
 

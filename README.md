@@ -161,7 +161,7 @@ After installation, run `Ctrl+Shift+P` → `Reload Window`. When you open the pa
 Dragging and sending through the context menu are the most frequently used features of `dsh-drop-caret`. Steps:
 
 1. **Select** the code or text fragment you need in VS Code;
-2. Right-click and choose **“DeepSeek Harness: Send selection to chat”**:
+2. Right-click and choose **“DSH: Send selection to chat”**:
 
    ![Context menu: send selection to chat](media/send-selection-menu.png)
 3. A reference to the selected lines (`path:start_line-end_line`) is sent to the dialog and inserted at the current cursor position:
@@ -303,9 +303,9 @@ If you switch to another user model mid-session in Copilot, ask it questions, an
 
 | Command | Action |
 | --- | --- |
-| `DeepSeek Harness: Reset DSH Session Mapping` | Clear the chat → DSH session mapping; the next question creates a new DSH session |
-| `DeepSeek Harness: Check DSH Status` | Check DSH reachability, model-provider registration and the current model configuration |
-| `DeepSeek Harness: Diagnose DSH Model Registry` | Export model-registry diagnostic data (for troubleshooting) |
+| `DSH: Reset DSH Session Mapping` | Clear the chat → DSH session mapping; the next question creates a new DSH session |
+| `DSH: Check DSH Status` | Check DSH reachability, model-provider registration and the current model configuration |
+| `DSH: Diagnose DSH Model Registry` | Export model-registry diagnostic data (for troubleshooting) |
 
 > Canceling the wait does not stop the DSH task: it keeps running in DSH and can be viewed in the panel.
 
