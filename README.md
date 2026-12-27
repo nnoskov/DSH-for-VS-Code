@@ -193,7 +193,7 @@ Disable it with `dshPanel.activeEditorContext: false`: the extension then writes
 | `dshPanel.openOnStartup` | `true` | Whether to automatically open (expand) the DSH panel in the Secondary Side Bar when VS Code starts. When off, the panel opens only after clicking its icon or running a command. With `dshPanel.autoStart` on, opening the panel at startup may also start `dsh web` |
 | `dshPanel.autoRegisterWorkspace` | `true` | Whether to automatically register the current workspace as a DSH workspace |
 | `dshPanel.autoInstallDsh` | `true` | Whether to prompt and install dsh when it is not installed |
-| `dshPanel.dshCommand` | `dsh` | dsh command (a full path is allowed) |
+| `dshPanel.dshCommand` | `dsh` | Executable for dsh. The default `dsh` is resolved from PATH; a full Windows `.cmd` path is allowed. On Linux, macOS and Remote-WSL put a single executable path here with no arguments — see the note below |
 | `dshPanel.remoteAuthProxy` | `true` | Whether to enable the managed authentication proxy in Remote-SSH / Dev Containers (on by default since v1.0.2). On a shared server, consider the risks: the proxy listens on server loopback only, but other users of the same machine who discover the port could use it to access your DSH |
 | `dshPanel.killOnDispose` | `true` | Whether to stop the dsh process started by the extension when the extension deactivates |
 | `dshPanel.openSystemBrowser` | `false` | Whether to keep the legacy behavior of opening the system browser when the extension starts dsh |
@@ -203,6 +203,8 @@ Disable it with `dshPanel.activeEditorContext: false`: the extension then writes
 | `dshPanel.installChatListRightPlugin` | `true` | Automatically install and enable the bundled `@local/dsh-chat-list-right` plugin: moves the workspace and chat navigation sidebar to the right side of the DSH page. Requires DSH `0.4.0-alpha.1` or newer |
 | `dshPanel.workspaceFileLinkAction` | `revealAndOpen` | Behavior when clicking a workspace file/folder link in a dialog (since v1.1.3 covers both `button.fileLink` and ordinary local `<a href>` links): `revealAndOpen` — reveal in Explorer and open / `revealOnly` — reveal only / `off` — do not intercept (open in the DSH sidebar; do not install the companion plugin) |
 | `dshPanel.activeEditorContext` | `true` | Automatically send DSH information about the active VS Code editor (file, cursor, selection, unsaved buffer) through the bundled Host plugin `dsh-vscode-active-editor`. When `false`, no state is written and the plugin is not installed |
+
+**`dshPanel.dshCommand` on Linux, macOS and Remote-WSL:** the extension starts this value without a shell, so it must be one executable path, not a command with arguments. For a local checkout use `/home/<user>/DSH/apps/cli/lib/bin.js` (it has an executable shebang), **not** `node /home/<user>/DSH/apps/cli/lib/bin.js`. In a WSL window set it in the Remote settings scope. After changing the value, run **Developer: Reload Window** so the extension rechecks the command (the resolved command is cached for 15 minutes). If the configured command cannot run, the existing fallback order still applies: the official Windows desktop app's bundled CLI, then npx.
 
 ### Clicking a file/folder link in a dialog → reveal in VS Code (since v1.0.0)
 

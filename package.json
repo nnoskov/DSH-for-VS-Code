@@ -127,7 +127,7 @@
         "dshPanel.dshCommand": {
           "type": "string",
           "default": "dsh",
-          "description": "dsh command. Resolved from PATH by default; if not found, falls back to the official Windows desktop app's bundled CLI and npx. To force a full path, use e.g. C:\\Users\\you\\AppData\\Roaming\\npm\\dsh.cmd or <Desktop install dir>\\resources\\runtime\\cli\\bin\\dsh.cmd."
+          "description": "dsh executable to run. Resolved from PATH by default; if not found, falls back to the official Windows desktop app's bundled CLI and npx. To force a full path on Windows, use e.g. C:\\Users\\you\\AppData\\Roaming\\npm\\dsh.cmd or <Desktop install dir>\\resources\\runtime\\cli\\bin\\dsh.cmd. On Linux, macOS and Remote-WSL this value must be a single executable path without arguments: use /home/you/DSH/apps/cli/lib/bin.js directly, not 'node /home/you/DSH/apps/cli/lib/bin.js'. Reload the VS Code window after changing this setting."
         },
         "dshPanel.remoteAuthProxy": {
           "type": "boolean",

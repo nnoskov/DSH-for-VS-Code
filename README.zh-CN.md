@@ -193,7 +193,7 @@
 | `dshPanel.openOnStartup` | `true` | 启动 VS Code 时是否自动打开（展开）次级侧边栏中的 DSH 面板。取消勾选后，仅在点击图标或执行命令时打开。开启 `dshPanel.autoStart` 时，启动时打开面板也可能同时启动 `dsh web` |
 | `dshPanel.autoRegisterWorkspace` | `true` | 是否把当前工作区自动注册为 DSH 工作区 |
 | `dshPanel.autoInstallDsh` | `true` | 未安装 dsh 时是否提示并代为安装 |
-| `dshPanel.dshCommand` | `dsh` | dsh 命令（可填完整路径） |
+| `dshPanel.dshCommand` | `dsh` | dsh 可执行文件。默认从 PATH 解析 `dsh`；Windows 可填写 `.cmd` 的完整路径。Linux、macOS 和 Remote-WSL 只能填写单个可执行文件路径，不能带参数，详见下方说明 |
 | `dshPanel.remoteAuthProxy` | `true` | Remote-SSH / Dev Containers 下是否启用受管认证代理（v1.0.2 起默认启用）。共享服务器请评估：代理只监听服务器回环，但同机他人枚举到该端口可能借它访问你的 DSH |
 | `dshPanel.killOnDispose` | `true` | 扩展停用时是否结束它启动的 dsh |
 | `dshPanel.openSystemBrowser` | `false` | 扩展启动 dsh 时是否保留弹系统浏览器的旧行为 |
@@ -203,6 +203,8 @@
 | `dshPanel.installChatListRightPlugin` | `true` | 自动安装并启用内置 `@local/dsh-chat-list-right` 插件：把工作区和聊天列表侧边栏移到 DSH 页面右侧。需要 DSH `0.4.0-alpha.1` 或更高版本 |
 | `dshPanel.workspaceFileLinkAction` | `revealAndOpen` | 对话里工作区文件/文件夹链接的点击行为（v1.1.3 起同时覆盖 `button.fileLink` 与普通 `<a href>` 本地路径链接）：`revealAndOpen` 资源管理器定位并打开 / `revealOnly` 仅定位 / `off` 不接管（保持 DSH 侧边栏打开，也不安装配套插件） |
 | `dshPanel.activeEditorContext` | `true` | 是否通过内置 Host 插件 `dsh-vscode-active-editor` 把 VS Code 活动编辑器（文件、光标、选区、未保存缓冲区）自动作为上下文提供给 DSH；关闭时不写状态文件，也不安装该插件 |
+
+**Linux、macOS 和 Remote-WSL 下的 `dshPanel.dshCommand`：**扩展不经过 shell 直接启动该配置，因此它必须是单个可执行文件路径，而不是带参数的命令。使用本地源码构建时填写 `/home/<user>/DSH/apps/cli/lib/bin.js`（该文件带有 shebang 且可执行），**不要**填写 `node /home/<user>/DSH/apps/cli/lib/bin.js`。在 WSL 窗口中应把它写在 Remote 设置作用域。修改后请执行 **Developer: Reload Window**，让扩展重新检测命令（已解析的命令会缓存 15 分钟）。如果配置的命令无法运行，仍按原顺序回退到 Windows 桌面版内置 CLI，再回退到 npx。
 
 ### 点击对话里的文件/文件夹链接 → 在 VS Code 资源管理器中定位（v1.0.0 起）
 
