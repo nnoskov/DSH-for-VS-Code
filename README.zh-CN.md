@@ -15,7 +15,29 @@
 
 > **版本适配**：本扩展 **v0.8.34 起**适配 **dsh v0.1.2-rc.1 及以上版本**——自动完成该版本起新增的 Web 浏览器认证（扩展受管认证代理，面板与 Copilot 桥接全程免登录、免打扰，详见下文「dsh web 浏览器认证」）；同时**向下兼容**未启用认证的旧版 dsh（启动参数探测、RPC 端点新旧格式自动回退）。**1.0.0 起**同步适配 **dsh 0.2.x** 的回答事件通道（`assistant/message`，旧的 `assistant/chunk` 仍兼容），并跟随 DeepSeek 现役模型（`deepseek-flash` = V4.1-Flash、`deepseek-v4-pro`）。
 
-## 🆕 最近版本新增功能
+<details>
+<summary dir="rtl"><h2 dir="ltr">🆕 最近版本新增功能</h2></summary>
+
+### v2.1.1 —— Marketplace 元数据、英文安装提示与设置优化
+
+- **Marketplace 元数据**：在 `package.json` 中新增 `AI` 和 `Chat` 分类以及 `DSH` 和 `DeepSeek` 关键词。
+- **英文安装提示**：DSH 安装确认、进度、安装失败消息以及 Windows 桌面版提示均已改为英文。
+- **`dshPanel.dshCommand` 文档**：说明默认从 PATH 解析，以及在 Linux、macOS 和 Remote-WSL 下必须填写单个可执行路径、不能带参数；补充修改后需重新加载窗口的提示，并更新三个 README。
+- **设置界面**：设置分区由 `DeepSeek Harness Panel` 更名为 `DSH Panel`。
+
+### v2.1.0 —— DSH 命令面板、内置插件诊断与辅助侧边栏
+
+- **DSH 命令面板**：命令面板中的所有命令标题由 `DeepSeek Harness:` 前缀改为 `DSH:`。
+- **新命令 `DSH: Diagnose Bundled Plugins`**：对当前 DSH web profile 中的内置插件做只读诊断——检查 `vendor/` 与 `node_modules/` 两份副本、与内置源码的内容一致性、profile 依赖与 `dsh.profile.bundles` 声明，以及控制它们的 `dshPanel.*` 设置。报告在 **DSH Bundled Plugins** 输出通道中打开。
+- **辅助侧边栏**：DSH 面板移至辅助侧边栏（Secondary Side Bar），启动时自动展开并在工作台注册视图容器期间静默重试。新增设置 `dshPanel.openOnStartup`（默认 `true`），关闭后不再自动展开。
+- **英文日志**：DSH 语言模型提供者的注册与失败日志已翻译为英文。
+- **测试**：新增 `test/diagnose-bundled-plugins.test.js`（61 项断言）与 `test/reveal-on-startup.test.js`（20 项断言）。
+
+### v2.0.1 —— Marketplace 自动发布与 fork 标识清理
+
+- **自动发布**：由 `release.published` 触发的 GitHub Actions workflow 校验 publisher/name 与标签，打包 `dsh-panel-vscode-<version>.vsix`，附加到 GitHub Release，并通过 Trusted Publishing（OIDC）发布到 Visual Studio Marketplace。
+- **Fork 标识**：各 README 均指向 fork 自己的 Marketplace 条目 `nnoskov.dsh-panel-vscode`；上游 `vithrive.deepseek-harness-vscode` 条目是另一个扩展。
+- **英文提示与打包**：剩余的重启提示已翻译为英文，并从 VSIX 中排除 `.github/**`。
 
 ### v2.0.0 —— VS Code 活动文件上下文与英文优先项目
 
@@ -29,6 +51,12 @@
 - **1.1.6 · 远程设置**：正确识别 Remote-SSH 的 DSH 地址，改进 401/403 提示，认证通常无需重启。
 - **1.1.5 · 面板兼容**：修复 DSH 0.3.0-rc.1 在 VS Code 侧栏或标签页打开时显示 `403 forbidden`。
 - **1.1.4 · Copilot 回写**：修复 DSH 已生成回复、Copilot Chat 却在读取历史时报错的问题。
+
+### v1.1.8 —— Copilot 桥接图片输入与失效会话恢复
+
+- **图片输入**：当前用户消息中的 PNG、JPEG、WebP 和 GIF 会作为 prompt 的 image part 转发给 DSH；仅图片提问使用 `[图片]` 占位，图片内容哈希也纳入重复投递去重签名。旧版 DSH 拒绝图片时自动回退为纯文本并提示，不阻断对话。
+- **失效会话恢复**：当 `session.selectModel` / `session.prompt` 返回 `session/not-found` 等会话不可用错误时，自动新建 DSH 会话、回放当前上下文、重新应用模型选择并更新聊天映射。
+- **问答展示清理**：普通续聊的 prompt 只保留原始提问；仅在需要携带历史或其他模型回答时使用结构化上下文包装；Copilot 回答不再包含可见的「已提交给 DeepSeek Harness」前缀。
 
 ### v1.1.7 —— 模型目录兼容与面板认证恢复
 
@@ -104,6 +132,8 @@
 - 「未安装」错误页与 npm 安装失败提示都补充了桌面版这条出路，并给出 `dshPanel.dshCommand` 指定路径的写法。
 
 > 两个版本的完整变更记录（含测试与验证细节）见 [CHANGELOG.md](./CHANGELOG.md)。
+
+</details>
 
 ## 🙏 致谢
 

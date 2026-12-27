@@ -15,7 +15,29 @@ If you like this extension, please star the [DSH-for-VS-Code](https://github.com
 
 > **Version compatibility**: starting with **v0.8.34**, this extension supports **dsh v0.1.2-rc.1 and newer** — it automatically handles the web browser authentication introduced in that version (an extension-managed authentication proxy lets the panel and Copilot bridge work without sign-in or extra steps; see “dsh web browser authentication” below). It also remains **backward-compatible** with older dsh versions without authentication (launch-argument detection and automatic fallback between old and new RPC endpoint formats). Starting with **1.0.0**, the **dsh 0.2.x** answer event channel is supported too (`assistant/message`; the old `assistant/chunk` remains compatible), and current DeepSeek models are used (`deepseek-flash` = V4.1-Flash, `deepseek-v4-pro`).
 
-## 🆕 What's new in recent versions
+<details>
+<summary dir="rtl"><h2 dir="ltr">🆕 What's new in recent versions</h2></summary>
+
+### v2.1.1 — Marketplace metadata, English install prompts and settings polish
+
+- **Marketplace metadata**: added the `AI` and `Chat` categories and the `DSH` and `DeepSeek` keywords to `package.json`.
+- **English installation prompts**: the DSH installation confirmation, progress, failure message and Windows desktop-app hint are now in English.
+- **`dshPanel.dshCommand` documentation**: clarified PATH resolution and that Linux, macOS and Remote-WSL require a single executable path without arguments; added a reload hint and updated all three READMEs.
+- **Settings UI**: renamed the settings section from `DeepSeek Harness Panel` to `DSH Panel`.
+
+### v2.1.0 — DSH command palette, bundled plugin diagnostics and Secondary Side Bar
+
+- **DSH command palette**: all Command Palette entries now use the `DSH:` prefix instead of `DeepSeek Harness:`.
+- **New `DSH: Diagnose Bundled Plugins` command**: read-only diagnostics for bundled plugins in the active DSH web profile — `vendor/` and `node_modules/` copies, content parity with bundled sources, profile dependencies and `dsh.profile.bundles` declarations, and controlling `dshPanel.*` settings. The report opens in the **DSH Bundled Plugins** output channel.
+- **Secondary Side Bar**: the DSH panel moved to the Secondary Side Bar and opens automatically on startup with quiet retries. The new `dshPanel.openOnStartup` setting (default `true`) turns automatic opening off.
+- **English logging**: DSH language model provider registration and failure logs are translated to English.
+- **Tests**: added `test/diagnose-bundled-plugins.test.js` (61 assertions) and `test/reveal-on-startup.test.js` (20 assertions).
+
+### v2.0.1 — Automated Marketplace releases and fork identity cleanup
+
+- **Automated releases**: a GitHub Actions workflow triggered by `release.published` validates the publisher/name and tag, packages `dsh-panel-vscode-<version>.vsix`, attaches it to the GitHub Release and publishes to the Visual Studio Marketplace via Trusted Publishing (OIDC).
+- **Fork identity**: the READMEs point to the fork's own Marketplace listing `nnoskov.dsh-panel-vscode`; the upstream `vithrive.deepseek-harness-vscode` listing is separate.
+- **English prompts and packaging**: the remaining restart prompts were translated to English, and `.github/**` was excluded from the VSIX.
 
 ### v2.0.0 — VS Code active editor context and English-first project
 
@@ -29,6 +51,12 @@ If you like this extension, please star the [DSH-for-VS-Code](https://github.com
 - **1.1.6 · Remote settings**: the DSH address is now resolved correctly in Remote-SSH, and 401/403 messages are clearer; authentication usually no longer requires a restart.
 - **1.1.5 · Panel compatibility**: fixed the `403 forbidden` error when opening DSH 0.3.0-rc.1 in a VS Code sidebar or tab.
 - **1.1.4 · Copilot write-back**: fixed an error where Copilot Chat reported a history-reading failure even though DSH had already generated the answer.
+
+### v1.1.8 — Copilot bridge image input and stale-session recovery
+
+- **Image input**: PNG, JPEG, WebP and GIF images in the current user message are forwarded to DSH as prompt image parts; image-only prompts use a `[图片]` placeholder, and image content hashes are included in the duplicate-delivery signature. If an older DSH rejects images, the extension falls back to plain text and notifies the user without blocking the conversation.
+- **Stale-session recovery**: when `session.selectModel` or `session.prompt` returns a session-unavailable error such as `session/not-found`, the extension creates a new DSH session, replays the current context, reapplies the model selection and updates the chat mapping.
+- **Cleaner question display**: ordinary follow-up prompts keep only the original question; structured context wrapping is used only when history or another model's answers must be carried, and Copilot answers no longer include a visible “submitted to DeepSeek Harness” prefix.
 
 ### v1.1.7 — Model catalog compatibility and panel authentication recovery
 
@@ -104,6 +132,8 @@ If you like this extension, please star the [DSH-for-VS-Code](https://github.com
 - The “not installed” error page and the npm installation failure hint now mention this desktop-app path and how to set a path via `dshPanel.dshCommand`.
 
 > For the full change lists of both lines, including test and verification details, see [CHANGELOG.md](./CHANGELOG.md).
+
+</details>
 
 ## 🙏 Acknowledgements
 
