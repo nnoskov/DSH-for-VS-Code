@@ -5133,9 +5133,9 @@ function registerDshModelProvider(context) {
     setTimeout(() => { try { vscode.lm.selectChatModels({ vendor: 'dsh' }).catch(() => {}); } catch (_) { /* Ignore */ } }, 700);
     context.subscriptions.push(dshModelEmitter);
     dshModelProviderRegistered = true;
-    console.log('[DeepSeek Harness] dsh 语言模型提供方已注册（模型选择器可见），已触发模型信息刷新');
+    console.log('[DeepSeek Harness] dsh Language model provider registered (visible in the model selector); model information refresh triggered.');
   } catch (e) {
-    console.error('[DeepSeek Harness] 注册 dsh 语言模型提供方失败：', e);
+    console.error('[DeepSeek Harness] Failed to register the DSH language model provider: ', e);
   }
 }
 
