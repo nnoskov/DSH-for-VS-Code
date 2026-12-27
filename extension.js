@@ -10,46 +10,46 @@ const fs = require('fs');
 const VIEW_ID = 'dsh.webview';
 const DEFAULT_URL = 'http://127.0.0.1:3080';
 
-// 当前 webview 视图引用，供“刷新”命令使用。
+// Reference to the current webview view, used by the "Refresh" command.
 let activeView = null;
-// 由扩展自己启动的 dsh 子进程；复用已有服务时不记录、不管理。
+// The dsh child process started by this extension; an existing service is reused but neither tracked nor managed.
 let managedChild = null;
-// 防止多个视图实例同时触发启动。
+// Prevents multiple view instances from triggering startup at the same time.
 let ensurePromise = null;
-// 解析出的 dsh 启动方式：{ cmd, prefix, kind }。null 表示尚未解析或都不可用。
-// 优先级：PATH 上的 dsh（npm 全局安装）→ 官网 Windows 桌面版内置 CLI → npx 缓存安装。
+// The resolved dsh invocation: { cmd, prefix, kind }. null means it has not been resolved yet or none are available.
+// Priority: dsh on PATH (npm global install) → the official Windows desktop app's bundled CLI → npx cache install.
 let dshInvocation = null;
 let dshInvocationAt = 0;
-// 编辑器标签页模式：当前打开的 DSH 标签页 panel（未打开时为 null）。
+// Editor tab mode: the currently open DSH tab panel (null when not open).
 let activeTab = null;
-// 扩展上下文（globalState 持久化会话映射）。
+// Extension context (globalState persists session mappings).
 let gContext = null;
-// dsh 语言模型提供方（模型选择器里的 DSH (DeepSeek Harness)）是否注册成功。
+// Whether the dsh language model provider (DSH (DeepSeek Harness) in the model picker) was registered successfully.
 let dshModelProviderRegistered = false;
-// dsh 0.1.2-rc 起新增 web 浏览器认证：进程启动令牌（每次重启变化，从 stdout 学习）。
+// Starting with dsh 0.1.2-rc, web browser authentication uses a per-process launch token (changes on every restart and is learned from stdout).
 let dshLaunchToken = null;
 let dshLaunchTokenTarget = null;
-// 受管认证代理（null = 未创建或不可用：目标非回环地址、或远程场景被配置关闭）。
+// Managed authentication proxy (null = not created or unavailable: target is non-loopback, or disabled by configuration in a remote scenario).
 let authProxy = null;
 let activeProxyConfiguredToken = null;
-// ensureAuthProxy 的并发去重：多个视图/API 同时触发时只创建一次。
+// Concurrency deduplication for ensureAuthProxy: create it only once when multiple views/APIs trigger it simultaneously.
 let authProxyPromise = null;
-// 老版本 dsh 不识别 --no-open 时置位（启动快速退出后自动去掉该参数重试）。
+// Set when an older dsh does not recognize --no-open (after a quick exit during startup, automatically omit the flag and retry).
 let dshNoOpenBroken = false;
-// dsh 是否支持 web 浏览器认证（首次捕获 stdout 令牌行置 true；
-// 确认为老版 dsh 后置 false 并持久化，启动等待逻辑据此跳过）。
+// Whether dsh supports web browser authentication (set to true when a token line is first captured from stdout;
+// after confirming an older dsh, set it to false and persist it, so the startup wait logic skips the authentication wait accordingly).
 let dshAuthCapable;
-// 「dsh web: <url>」打印行的最后时间戳（新旧版本都打印，作为完全启动信号）。
+// Timestamp of the last "dsh web: <url>" output line (printed by both old and new versions as the fully started signal).
 let dshBootAnnouncedAt = 0;
-// 进程内缓存的 --no-open 支持探测结果（undefined=未探测）。
+// In-process cached result of probing --no-open support (undefined = not probed).
 let dshNoOpenSupported;
-// 认证引导提示的上次弹出时间（冷却，避免反复打扰）。
+// Last time the authentication guidance prompt was shown (cooldown to avoid repeated interruptions).
 let lastAuthPromptAt = 0;
-// 标签页模式的重载函数（供认证引导完成后重新渲染标签页）。
+// Reload function for tab mode (re-renders the tab after authentication guidance completes).
 let tabReloadFn = null;
 
 /**
- * 读取配置。
+ * Read configuration.
  */
 function cfg() {
   return vscode.workspace.getConfiguration();
@@ -59,8 +59,8 @@ function getConfiguredUrl() {
   const config = cfg();
   const key = 'dshPanel.url';
   const url = config.get(key, DEFAULT_URL);
-  // 正常使用 VS Code 的合并值。个别远程宿主 inspect 已报告远程用户值，get 却仍返回客户端值。
-  // 只修复这一回退，不覆盖工作区设置，也不把混合的 globalValue 当成远程用户值。
+  // Normally use VS Code's merged value. On some remote hosts, inspect reports the remote user value while get still returns the client value.
+  // Fix only that fallback: do not overwrite workspace settings, and do not treat a mixed globalValue as the remote user value.
   if (!vscode.env?.remoteName || typeof config.inspect !== 'function') return url;
   const values = config.inspect(key);
   const remote = values?.globalRemoteValue;
@@ -75,26 +75,26 @@ function getUrl() {
   return splitDshTarget(getConfiguredUrl()).url;
 }
 
-// ── 配置输入净化（安全加固：以下设置项会经由 shell:true 的子进程，必须收敛到安全字符集）──
-// 主机名白名单：IPv4/IPv6 字面量与域名。
+// ── Configuration input sanitization (security hardening: the settings below pass through a child process launched with shell:true and must be restricted to a safe character set) ──
+// Hostname allowlist: IPv4/IPv6 literals and domain names.
 const HOST_PATTERN = /^[A-Za-z0-9._:-]+$/;
-// shell 元字符：出现即拒绝（cmd.exe 与 POSIX sh 都会解释）。
+// Shell metacharacters: reject if present (interpreted by both cmd.exe and POSIX sh).
 const SHELL_META_PATTERN = /[&|<>^%!"`;]|\r|\n/;
 const DEFAULT_PORT = 3080;
 
 function getHost() {
   const raw = String(cfg().get('dshPanel.host', '127.0.0.1') || '').trim();
-  // 非法（含 shell 元字符等）一律回退默认回环地址，堵 startDsh 参数注入。
+  // Any invalid value (including shell metacharacters) falls back to the default loopback address, closing startDsh argument injection.
   return HOST_PATTERN.test(raw) ? raw : '127.0.0.1';
 }
 
 function getPort() {
-  // 强制整数 + 端口范围校验：堵 freePort 的 shell 拼接注入与 startDsh 参数注入。
+  // Enforce an integer and validate the port range: closes shell-interpolation injection in freePort and argument injection in startDsh.
   const n = Math.floor(Number(cfg().get('dshPanel.port', DEFAULT_PORT)));
   return Number.isFinite(n) && n >= 1 && n <= 65535 ? n : DEFAULT_PORT;
 }
 
-/** 净化用户配置的命令：拒绝 shell 元字符（允许空格，Windows shell 启动前会加引号）。 */
+/** Sanitize a user-configured command: reject shell metacharacters (spaces are allowed; the Windows shell quotes the command before launch). */
 function sanitizeCommand(cmd) {
   const s = String(cmd || '').trim();
   if (!s || SHELL_META_PATTERN.test(s)) return null;
@@ -102,38 +102,38 @@ function sanitizeCommand(cmd) {
 }
 
 function getDshCommand() {
-  // 配置了非法命令（含元字符）时回退 'dsh'，后续探测失败会自然落到桌面版/npx 兜底。
+  // If the configured command is invalid (contains metacharacters), fall back to 'dsh'; if probing fails later, it naturally falls through to the desktop app/npx fallback.
   return sanitizeCommand(cfg().get('dshPanel.dshCommand', 'dsh')) || 'dsh';
 }
 
-// ── 官网 Windows 桌面版（Electron 应用）支持 ──
-// 桌面版把完整 dsh runtime 内嵌在 app.asar 里，并附带可直接调用的 CLI：
-//   <安装目录>\resources\runtime\cli\bin\dsh.cmd
-// 它用应用自带的 Electron 以 Node 模式跑 dsh CLI（`dsh web` 仍是 web profile），
-// 所以不需要 PATH 上的 dsh，也不需要 npm / Node。桌面版自己的后端固定在
-// 127.0.0.1:19387 + desktop profile，且带浏览器认证（令牌只经 Electron IPC 下发），
-// 外部无法复用；因此这里走「用桌面版自带 CLI 起一个 web profile 实例」。
+// ── Support for the official Windows desktop app (Electron application) ──
+// The desktop app embeds the full dsh runtime in app.asar and ships a directly invocable CLI:
+//   <installation directory>\resources\runtime\cli\bin\dsh.cmd
+// It runs the dsh CLI in Node mode using the Electron bundled with the app (`dsh web` still uses the web profile),
+// so neither dsh on PATH nor npm / Node is required. The desktop app's own backend is fixed on
+// 127.0.0.1:19387 + the desktop profile, with browser authentication (the token is only issued through Electron IPC),
+// so it cannot be reused externally; therefore we start a web profile instance using the CLI bundled with the desktop app.
 const DESKTOP_UNINSTALL_KEY = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall';
 const DESKTOP_CLI_REL = path.join('resources', 'runtime', 'cli', 'bin', 'dsh.cmd');
-// 桌面版 CLI 探测结果缓存：值为 {cmd, installDir} 或 null；正负结果都缓存 5 分钟，
-// 避免面板每次刷新都去查注册表（用户装完桌面版后最多 5 分钟生效，重载窗口可立即重查）。
+// Desktop CLI probe cache: the value is {cmd, installDir} or null; both positive and negative results are cached for 5 minutes,
+// to avoid querying the registry on every panel refresh (a newly installed desktop app takes effect within 5 minutes; reloading the window rechecks immediately).
 let desktopDshCache;
 let desktopDshCacheAt = 0;
 const DESKTOP_DSH_CACHE_MS = 5 * 60 * 1000;
 
 /**
- * 执行一条命令并判断是否成功（exit code === 0）。
- * 在扩展运行的机器上执行 —— 本地场景即本机，Remote/vscode-server 场景即远程服务器。
+ * Execute a command and determine whether it succeeded (exit code === 0).
+ * Runs on the machine hosting the extension — the local machine in local scenarios, or the remote server in Remote/vscode-server scenarios.
  * @param {string} cmd
  * @param {string[]} args
  * @param {number} timeoutMs
  * @returns {Promise<boolean>}
  */
 /**
- * Windows 下经 cmd.exe 启动时的命令文本：含空格的单文件命令需整体加引号。
- * 官网桌面版的 CLI 路径形如
+ * Command text used when launching via cmd.exe on Windows: a single-file command containing spaces must be quoted as a whole.
+ * The official desktop app's CLI path looks like
  *   C:\Users\<user>\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd
- * 含空格，不加引号会被 cmd.exe 按空格切碎。
+ * and contains spaces; without quotes, cmd.exe splits it at the spaces.
  * @param {string} cmd
  * @returns {string}
  */
@@ -143,15 +143,15 @@ function shellCommandText(cmd) {
 
 function runCommandOk(cmd, args, timeoutMs = 15000) {
   return new Promise((resolve) => {
-    // 纵深校验（PR #12 思路）：cmd 来自 getDshCommand()（已净化），此处再拒一次。
+    // Defense in depth (PR #12 idea): cmd comes from getDshCommand() (already sanitized); reject it again here.
     if (typeof cmd !== 'string' || cmd === '' || SHELL_META_PATTERN.test(cmd)) {
       resolve(false);
       return;
     }
-    // 与 startDsh 同规则：含空格且确实是一个存在的文件 → 加引号；多 token 前缀 → shell 分词。
-    // POSIX 上 shell:false 参数按数组直达进程（无解释器、无注入面）；
-    // Windows 上 shell:true 为命中 dsh.cmd shim 所必需（Node ≥18.20 无 shell 执行
-    // .cmd 会抛 EINVAL，CVE-2024-27980 防护），注入面由上方的净化+白名单收敛。
+    // Same rules as startDsh: contains spaces and is an existing file → quote it; multi-token prefix → shell tokenization.
+    // On POSIX, shell:false passes arguments directly to the process as an array (no interpreter, no injection surface);
+    // On Windows, shell:true is required to reach the dsh.cmd shim (Node ≥18.20 without a shell cannot execute
+    // .cmd files and throws EINVAL; CVE-2024-27980 mitigation). The injection surface is narrowed by the sanitization + allowlist above.
     const cmdText = shellCommandText(cmd);
     const child = spawn(cmdText, args, {
       shell: process.platform === 'win32',
@@ -175,22 +175,22 @@ function runCommandOk(cmd, args, timeoutMs = 15000) {
 }
 
 /**
- * 执行命令并捕获 stdout（用于探测 dsh 能力，如 `dsh web --help`）。
+ * Execute a command and capture stdout (used to probe dsh capabilities, such as `dsh web --help`).
  * @param {string} cmd
  * @param {string[]} args
  * @param {number} timeoutMs
- * @returns {Promise<string>} stdout（失败抛错）
+ * @returns {Promise<string>} stdout (throws on failure)
  */
 function runCommandOutput(cmd, args, timeoutMs = 12000) {
   return new Promise((resolve, reject) => {
-    // 纵深校验（PR #12 思路）：同 runCommandOk。
+    // Defense in depth (PR #12 idea): same as runCommandOk.
     if (typeof cmd !== 'string' || cmd === '' || SHELL_META_PATTERN.test(cmd)) {
       reject(new Error('命令包含 shell 元字符或为空，已拒绝执行'));
       return;
     }
     if (process.platform === 'win32') {
-      // Windows：dsh 为 .cmd shim，必须经 cmd.exe（无 shell 会 EINVAL/ENOENT，
-      // 见 CVE-2024-27980 防护）；cmd/参数均已净化，含空格文件路径加引号。
+      // Windows: dsh is a .cmd shim and must go through cmd.exe (without a shell it fails with EINVAL/ENOENT;
+      // see the CVE-2024-27980 mitigation); cmd/arguments are sanitized and paths with spaces are quoted.
       const quoted = shellCommandText(cmd);
       exec(`${quoted} ${args.join(' ')}`, {
         timeout: timeoutMs,
@@ -201,8 +201,8 @@ function runCommandOutput(cmd, args, timeoutMs = 12000) {
         else resolve(String(stdout || ''));
       });
     } else {
-      // POSIX：execFile 无 shell——参数按数组直达进程（采纳 PR #12 的第二层防御：
-      // 即使净化被绕过，元字符也只是字面文件名字符，不会注入）。
+      // POSIX: execFile runs without a shell — arguments are passed directly to the process as an array (adopting PR #12's second line of defense:
+      // even if sanitization is bypassed, metacharacters are only literal filename characters and cannot inject anything).
       execFile(cmd, args, {
         timeout: timeoutMs,
         windowsHide: true,
@@ -216,8 +216,8 @@ function runCommandOutput(cmd, args, timeoutMs = 12000) {
 }
 
 /**
- * 解析 `reg query … /f "DeepSeek Harness" /d` 输出里的 InstallLocation 行。
- * 注册表写法形如 `    InstallLocation    REG_SZ    D:\Apps\DeepSeek Harness`。
+ * Parse InstallLocation lines from the output of `reg query … /f "DeepSeek Harness" /d`.
+ * Registry output looks like `    InstallLocation    REG_SZ    D:\Apps\DeepSeek Harness`.
  * @param {string} stdout
  * @returns {string[]}
  */
@@ -231,9 +231,9 @@ function parseRegInstallLocations(stdout) {
 }
 
 /**
- * 从候选安装目录里挑出第一个带桌面版内置 CLI 的（纯函数，便于测试）。
- * @param {string[]} dirs 候选安装目录
- * @param {(p: string) => boolean} [exists] 存在性判断（测试注入）
+ * Pick the first candidate installation directory that contains the desktop app's bundled CLI (pure function for testability).
+ * @param {string[]} dirs Candidate installation directories
+ * @param {(p: string) => boolean} [exists] Existence check (injected in tests)
  * @returns {{cmd: string, installDir: string} | null}
  */
 function pickDesktopCli(dirs, exists = fs.existsSync) {
@@ -250,21 +250,21 @@ function pickDesktopCli(dirs, exists = fs.existsSync) {
 }
 
 /**
- * 解析 `reg query <键> /s …` 输出里出现的卸载项子键路径。
+ * Parse uninstall-entry subkey paths appearing in the output of `reg query <key> /s …`.
  *
- * 为什么需要它（Issue #29）：`reg query … /s /f "DeepSeek Harness" /d` 只打印
- * 「数据命中」的值行；桌面版装在自定义目录（如 E:\DSH）时，InstallLocation 的数据
- * 不含产品名，于是该行根本不会出现在输出里——旧实现只在输出里找 InstallLocation 行，
- * 就漏掉了自定义目录安装（默认安装路径本身含 "DeepSeek Harness"，所以从没暴露）。
- * 这里先取出命中的子键，再逐个 `reg query <子键>` 读全部值，与安装路径是否含产品名无关。
+ * Why this is needed (Issue #29): `reg query … /s /f "DeepSeek Harness" /d` prints only
+ * value lines with a data match; when the desktop app is installed in a custom directory (such as E:\DSH), the InstallLocation data
+ * does not contain the product name, so that line never appears in the output. The old implementation only looked for InstallLocation lines in the output
+ * and therefore missed custom-directory installations (the default install path itself contains "DeepSeek Harness", so this was never exposed).
+ * Here we first extract the matched subkeys, then read all values with `reg query <subkey>` one by one, regardless of whether the install path contains the product name.
  * @param {string} stdout
- * @returns {string[]} 卸载项子键路径（已去重）
+ * @returns {string[]} Uninstall-entry subkey paths (deduplicated)
  */
 function parseRegKeyPaths(stdout) {
   const keys = [];
   const seen = new Set();
   for (const raw of String(stdout || '').split(/\r?\n/)) {
-    if (!/^HKEY_/i.test(raw)) continue; // 值行有缩进；Root 提示行不是键路径
+    if (!/^HKEY_/i.test(raw)) continue; // Value lines are indented; the Root hint line is not a key path
     const key = raw.trim();
     if (key === '' || !/\\Uninstall\\/i.test(key)) continue;
     const lower = key.toLowerCase();
@@ -275,7 +275,7 @@ function parseRegKeyPaths(stdout) {
   return keys;
 }
 
-/** 取 Windows 风格路径的父目录（不依赖宿主平台的 path 实现，便于跨平台测试）。 */
+/** Get the parent directory of a Windows-style path (does not depend on the host platform's path implementation, for easier cross-platform testing). */
 function windowsDirname(p) {
   const v = String(p || '').trim().replace(/[\\/]+$/, '');
   const idx = Math.max(v.lastIndexOf('\\'), v.lastIndexOf('/'));
@@ -283,11 +283,11 @@ function windowsDirname(p) {
 }
 
 /**
- * 在 `reg query <卸载项子键>` 的完整输出里找安装目录。
- * InstallLocation 优先；缺失时从 DisplayIcon / UninstallString 的可执行文件反推
- * 目录（部分安装器版本或清理工具会删掉 InstallLocation，但这两项仍在）。
+ * Find installation directories in the full output of `reg query <uninstall subkey>`.
+ * InstallLocation takes priority; if it is missing, infer the directory from the executable in DisplayIcon / UninstallString
+ * (some installer versions or cleanup tools remove InstallLocation, but these two entries remain).
  * @param {string} stdout
- * @returns {string[]} 候选安装目录
+ * @returns {string[]} Candidate installation directories
  */
 function parseRegSubkeyDirs(stdout) {
   const dirs = [];
@@ -301,7 +301,7 @@ function parseRegSubkeyDirs(stdout) {
       continue;
     }
     if (name === 'displayicon') {
-      // DisplayIcon 形如 `E:\DSH\DeepSeek Harness.exe,0`，也见过 `"E:\DSH\x.exe",0`。
+      // DisplayIcon looks like `E:\DSH\DeepSeek Harness.exe,0`; `"E:\DSH\x.exe",0` has also been seen.
       const comma = rawValue.indexOf(',');
       let exe = (comma > 0 ? rawValue.slice(0, comma) : rawValue).trim();
       exe = exe.replace(/^"(.*)"$/, '$1').trim();
@@ -309,7 +309,7 @@ function parseRegSubkeyDirs(stdout) {
       if (dir) dirs.push(dir);
       continue;
     }
-    // UninstallString 形如 `"E:\DSH\Uninstall DeepSeek Harness.exe" /currentuser /S`
+    // UninstallString looks like `"E:\DSH\Uninstall DeepSeek Harness.exe" /currentuser /S`
     const quoted = /^"([^"]+)"/.exec(rawValue);
     const exe = quoted ? quoted[1] : rawValue.split(/\s+/)[0];
     const dir = windowsDirname(exe);
@@ -319,7 +319,7 @@ function parseRegSubkeyDirs(stdout) {
 }
 
 /**
- * 展开 REG_EXPAND_SZ 里的 %VAR%（如 %ProgramFiles%），否则字面路径永远不存在。
+ * Expand %VAR% in REG_EXPAND_SZ values (such as %ProgramFiles%); otherwise the literal path will never exist.
  * @param {string} value
  * @param {Record<string, string | undefined>} [env]
  * @returns {string}
@@ -333,14 +333,14 @@ function expandRegEnv(value, env) {
 }
 
 /**
- * 探测官网 Windows 桌面版的内置 CLI。
- * 安装位置来源：1) 注册表卸载项——优先读命中子键的 InstallLocation（覆盖自定义
- * 安装盘/目录，修复 Issue #29），缺失时用 DisplayIcon / UninstallString 反推；
- * 旧的「直接从 /f /d 输出里找 InstallLocation 行」保留作兜底（默认路径场景更快）；
- * 2) 常见默认目录兜底（注册表被清理、安装器路径变体等）。
+ * Probe the official Windows desktop app's bundled CLI.
+ * Installation location sources: 1) Registry uninstall entries — prefer InstallLocation from the matched subkey (covers custom
+ * install drives/directories and fixes Issue #29); when missing, infer it from DisplayIcon / UninstallString;
+ * the old "find InstallLocation lines directly in /f /d output" approach remains as a fallback (faster for default paths);
+ * 2) fallback to common default directories (registry cleaned, installer path variants, etc.).
  * @param {{run?: (cmd: string, args: string[], timeoutMs: number) => Promise<string>,
  *          exists?: (p: string) => boolean, env?: Record<string, string | undefined>,
- *          force?: boolean}} [opts] 测试注入口（run/exists/env）；force 允许非 Windows 上运行解析逻辑
+ *          force?: boolean}} [opts] Test injection points (run/exists/env); force allows the parsing logic to run on non-Windows systems
  * @returns {Promise<{cmd: string, installDir: string} | null>}
  */
 async function probeDesktopDshCli(opts = {}) {
@@ -354,29 +354,29 @@ async function probeDesktopDshCli(opts = {}) {
     'HKLM\\' + DESKTOP_UNINSTALL_KEY,
     'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
   ];
-  // 子键路径可能含空格（按产品名建的卸载项），作为 cmd.exe 参数时需加引号。
+  // Subkey paths may contain spaces (uninstall entries named after the product) and must be quoted when passed as cmd.exe arguments.
   const quoteArg = (s) => (/\s/.test(s) ? '"' + s + '"' : s);
   for (const key of keys) {
     let out = '';
     try {
-      // /f … /d 按「数据」搜，卸载项 DisplayName 为 "DeepSeek Harness <版本>"。
+      // /f … /d searches "data"; the uninstall entry's DisplayName is "DeepSeek Harness <version>".
       out = await run('reg', ['query', key, '/s', '/f', '"DeepSeek Harness"', '/d'], 8000);
     } catch (_) {
-      continue; // 该 hive 无匹配项或无权限：继续下一个
+      continue; // No match in this hive or no permission: continue to the next one
     }
-    // A) 旧解析：安装路径本身含产品名时（默认安装目录）该行会被打印，直接可用。
+    // A) Legacy parse: when the installation path itself contains the product name (default install directory), this line is printed and can be used directly.
     dirs.push(...parseRegInstallLocations(out));
-    // B) 新解析：命中的卸载项子键逐条读取全部值——自定义目录（E:\DSH）也能拿到。
+    // B) New parse: read all values of each matched uninstall subkey — this also finds custom directories (E:\DSH).
     for (const subkey of parseRegKeyPaths(out).slice(0, 16)) {
       try {
         const detail = await run('reg', ['query', quoteArg(subkey)], 6000);
         dirs.push(...parseRegSubkeyDirs(detail));
       } catch (_) {
-        // 子键读取失败（权限/已卸载）：跳过
+        // Failed to read the subkey (permissions/already uninstalled): skip it
       }
     }
   }
-  // 2) 默认安装目录兜底（注册表被清理、安装器路径变体等）。
+  // 2) Fallback to default installation directories (registry cleaned, installer path variants, etc.).
   const localAppData = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   dirs.push(path.join(localAppData, 'Programs', 'DeepSeek Harness'));
   dirs.push(path.join(env.ProgramFiles || 'C:\\Program Files', 'DeepSeek Harness'));
@@ -384,7 +384,7 @@ async function probeDesktopDshCli(opts = {}) {
   return pickDesktopCli(dirs.map((dir) => (typeof dir === 'string' ? expandRegEnv(dir, env) : dir)), exists);
 }
 
-/** 定位桌面版内置 CLI（带缓存，避免面板每次刷新都查注册表）。 */
+/** Locate the desktop app's bundled CLI (cached to avoid querying the registry on every panel refresh). */
 async function findDesktopDshCli() {
   if (desktopDshCache !== undefined && (Date.now() - desktopDshCacheAt) < DESKTOP_DSH_CACHE_MS) {
     return desktopDshCache;
@@ -396,15 +396,15 @@ async function findDesktopDshCli() {
 }
 
 /**
- * 解析可用的 dsh 启动方式，按优先级返回 { cmd, prefix, kind } 或 null。
- * 1) 配置的 dsh 命令（默认 'dsh'，即 npm 全局安装、已写入 PATH）；
- * 2) 官网 Windows 桌面版内置 CLI（无需 PATH / npm / Node，桌面版自带 Electron runtime）；
- * 3) npx 缓存安装（npx 安装只缓存到 npx 目录，不写全局 PATH，
- *    此时 'dsh' 不在 PATH 里，但 'npx @deepseek-ai/dsh' 仍可运行）。
- * 探测 npx 用 --no-install：只检查本地/全局/npx 缓存，缺失时不触发下载，
- * 从而保留「完全未安装时弹出安装提示」的既有流程。
+ * Resolve an available dsh invocation, returning { cmd, prefix, kind } or null in priority order.
+ * 1) The configured dsh command (default 'dsh', i.e. an npm global install on PATH);
+ * 2) The official Windows desktop app's bundled CLI (no PATH / npm / Node required; the desktop app includes the Electron runtime);
+ * 3) An npx cache install (npx installs only into the npx directory and does not write to the global PATH,
+ *    so 'dsh' is not on PATH, but 'npx @deepseek-ai/dsh' can still run).
+ * Probing npx uses --no-install: it only checks the local/global/npx caches and does not trigger a download when missing,
+ * preserving the existing flow of showing an install prompt when nothing is installed.
  * @param {{probe?: (cmd: string, args: string[]) => Promise<boolean>, desktop?: {cmd: string, installDir?: string} | null}} [opts]
- *   测试注入口：probe 替换命令探测，desktop 替换桌面版定位结果。
+ *   Test injection points: probe overrides command probing, desktop overrides the desktop discovery result.
  * @returns {Promise<{cmd: string, prefix: string[], kind: string, installDir?: string} | null>}
  */
 async function resolveDshInvocation(opts) {
@@ -429,7 +429,7 @@ async function resolveDshInvocation(opts) {
 }
 
 /**
- * 安装 dsh（npm 全局安装）。在远程场景即在服务器上执行。
+ * Install dsh (npm global install). In a remote scenario, this runs on the server.
  * @returns {Promise<void>}
  */
 function installDsh() {
@@ -448,12 +448,12 @@ function installDsh() {
 }
 
 /**
- * 确保 dsh 已安装。未安装时，按配置提示用户并代为安装。
- * @returns {Promise<boolean>} 最终是否已安装可用。
+ * Ensure dsh is installed. If it is not installed, prompt the user according to configuration and install it on their behalf.
+ * @returns {Promise<boolean>} Whether it is installed and available in the end.
  */
 async function ensureDshInstalled() {
-  // 已解析成功过的启动方式直接复用（15 分钟内）：避免每次提问都起子进程探测
-  // dsh/npx（并发聊天时重复探测会拖慢扩展宿主、造成后一个聊天卡顿）。
+  // Reuse a previously resolved invocation (for 15 minutes): avoids spawning a probe subprocess for
+  // dsh/npx on every request (repeated probing during concurrent chats slows down the extension host and makes later chats lag).
   if (dshInvocation && (Date.now() - dshInvocationAt) < 15 * 60 * 1000) {
     return true;
   }
@@ -486,7 +486,7 @@ async function ensureDshInstalled() {
       await installDsh();
       return true;
     } catch (e) {
-      // 桌面版用户通常没有 Node/npm：明确给出「装桌面版」这条路，别让用户去翻日志。
+      // Desktop app users usually do not have Node/npm: explicitly offer the "install the desktop app" option so they do not have to dig through logs.
       const hint = process.platform === 'win32'
         ? '（也可改用官网 Windows 桌面版，扩展会自动识别它；或在 dshPanel.dshCommand 里直接指定其 CLI 路径）'
         : '';
@@ -508,8 +508,8 @@ async function ensureDshInstalled() {
 }
 
 /**
- * 工作区目录：优先 VS Code 打开的第一个工作区文件夹，否则退回用户主目录。
- * 这就是 dsh 启动时的工作区（cwd）。
+ * Workspace directory: prefer the first workspace folder opened in VS Code; otherwise fall back to the user's home directory.
+ * This is the workspace (cwd) used when dsh starts.
  * @returns {string}
  */
 function getWorkspaceDir() {
@@ -521,7 +521,7 @@ function getWorkspaceDir() {
 }
 
 /**
- * 探测 DSH 服务是否可访问。连接成功（任意状态码）即视为已打开。
+ * Probe whether the DSH service is reachable. A successful connection (any status code) means it is already running.
  * @param {string} url
  * @param {number} timeoutMs
  * @returns {Promise<boolean>}
@@ -546,7 +546,7 @@ function sleep(ms) {
 }
 
 /**
- * 向 DSH 的 /api 端点发送 JSON RPC 请求。
+ * Send a JSON-RPC request to a DSH /api endpoint.
  * @param {string} url
  * @param {object} payload
  * @param {number} timeoutMs
@@ -563,8 +563,8 @@ function httpPostJson(url, payload, timeoutMs = 5000) {
     }
     const lib = target.protocol === 'https:' ? https : http;
     const data = JSON.stringify(payload);
-    // 远程模式下代理会拒绝无密钥请求：扩展自身的 /api 调用统一带上当前代理密钥
-    // （直连 dsh 时多一个自定义头，dsh 忽略，无副作用）。
+    // In remote mode the proxy rejects requests without a key: the extension's own /api calls always include the current proxy key
+    // (when connecting directly to dsh, this extra custom header is ignored by dsh and has no side effects).
     const proxyAuth = (remoteAuthProxyKey() || {});
     const req = lib.request({
       hostname: target.hostname,
@@ -598,51 +598,51 @@ function httpPostJson(url, payload, timeoutMs = 5000) {
 }
 
 /**
- * 判断是否为 VS Code 注入的"非对话"内容块（系统提示词/环境信息/上下文提醒等）。
+ * Determine whether a content block injected by VS Code is "non-conversational" (system prompt/environment info/context reminder, etc.).
  * @param {string} t
  * @returns {boolean}
  */
 function isJunkUserText(t) {
   if (!t) return true;
-  if (/^You are an expert/i.test(t)) return true; // VS Code 系统提示词（含 <instructions><skills><description> 等）
+  if (/^You are an expert/i.test(t)) return true; // VS Code system prompt (includes <instructions><skills><description>, etc.)
   if (t.indexOf('<instructions>') >= 0 && t.indexOf('<skills>') >= 0) return true;
   if (/^\s*<(environment_info|workspace_info|context|reminderInstructions|user_info|instructions|userMemory|sessionMemory|repoMemory)>/.test(t)) return true;
   return false;
 }
 
 /**
- * 从 <userRequest>...</userRequest> 包裹中提取真实提问；未包裹返回 null。
+ * Extract the actual user request from a <userRequest>...</userRequest> wrapper; return null if it is not wrapped.
  * @param {string} t
  * @returns {string|null}
  */
 function extractUserRequest(t) {
   let m = t.match(/<userRequest>\s*([\s\S]*?)\s*<\/userRequest>/);
   if (m) return m[1].trim();
-  // VS Code 也会把真实提问包在 <prompt>…</prompt> 里（前面常跟 instructions/上下文块）
+  // VS Code also wraps the actual request in <prompt>…</prompt> (often preceded by instructions/context blocks)
   m = t.match(/<prompt>\s*([\s\S]*?)\s*<\/prompt>/);
   return m ? m[1].trim() : null;
 }
 
 /**
- * 剥离 VS Code 注入的 Copilot instructions 前置说明与 <instructions>…</instructions> 块。
- * 这些是「上下文」不是用户提问；DSH 有自己的指令体系，不应作为对话内容回传。
+ * Strip the Copilot instructions preamble and <instructions>…</instructions> blocks injected by VS Code.
+ * These are "context", not a user request; DSH has its own instruction system, so they should not be returned as conversation content.
  * @param {string} t
  * @returns {string}
  */
 function stripCopilotContext(t) {
   let s = String(t || '');
-  // 去掉 <instructions>…</instructions>（含 .copilot/instructions 附件与 AGENTS.md 等引用）
+  // Remove <instructions>…</instructions> (including .copilot/instructions attachments and AGENTS.md references, etc.)
   s = s.replace(/<instructions>[\s\S]*?<\/instructions>/gi, '');
-  // 去掉 VS Code 的 instructions 前置说明句（中英文变体兜底）
+  // Remove VS Code's instructions preamble sentences (fallback for Chinese and English variants)
   s = s.replace(/when generating code, please follow these user provided coding instructions\.?/gi, '');
   s = s.replace(/you can ignore an instruction if it contradicts a system message\.?/gi, '');
   return s.trim();
 }
 
 /**
- * 把 VS Code 当前工作区注册到 DSH 的工作区列表。
- * workspace/create 是幂等的：已存在时返回现有记录，不会重复。
- * 尽力而为，失败不影响面板渲染。
+ * Register the current VS Code workspace in DSH's workspace list.
+ * workspace/create is idempotent: it returns the existing record when present and does not create duplicates.
+ * Best effort; failure does not affect panel rendering.
  * @returns {Promise<boolean>}
  */
 async function registerWorkspace() {
@@ -659,32 +659,32 @@ async function registerWorkspace() {
 }
 
 // =====================================================================
-// dsh web 浏览器认证（dsh 0.1.2-rc 起新增）与本地受管认证代理
+// dsh web browser authentication (added in dsh 0.1.2-rc) and the local managed authentication proxy
 // ---------------------------------------------------------------------
-// 新版 dsh web 每次启动都会生成一个「进程启动令牌」，并往 stdout 打印形如
-//   dsh web: http://127.0.0.1:3080/?token=<64位令牌>
-// 的认证链接；浏览器打开该链接时，服务器用令牌换取 `HttpOnly; SameSite=Strict`
-// 的签名 Cookie（绑定请求 Host），此后所有请求凭 Cookie 通过；裸地址一律 401。
-// /api 另有浏览器信任围栏：Host 必须回环（或受信）、Origin 必须与 Host 一致、
-// 拒绝跨站 sec-fetch-site。
+// Each time the new dsh web starts, it generates a "process launch token" and prints an authentication link to stdout in this form:
+//   dsh web: http://127.0.0.1:3080/?token=<64-character token>
+// When a browser opens the link, the server exchanges the token for a signed `HttpOnly; SameSite=Strict`
+// Cookie (bound to the request Host); after that, all requests pass with the Cookie, while bare addresses always return 401.
+// /api additionally has a browser trust fence: Host must be loopback (or trusted), Origin must match Host,
+// and cross-site sec-fetch-site is rejected.
 //
-// webview 里 dsh 页面处于第三方 iframe 上下文，SameSite=Strict 的 Cookie 在
-// 其中无法设置也无法携带，因此「iframe 直接加载 token 链接」不可靠。故改为：
-// 扩展捕获 stdout 里的令牌链接，在本机回环随机端口启动「认证代理」，由代理
-// 完成令牌→Cookie 换发，随后给每个转发请求注入 Cookie 与 Host。webview 与
-// 扩展自身的 /api 调用全部改走代理——不关闭 dsh 任何安全机制，全程无感。
+// Inside a webview, the dsh page is in a third-party iframe context, where a SameSite=Strict Cookie
+// can be neither set nor sent, so loading the token link directly in an iframe is unreliable. Therefore:
+// the extension captures the token link from stdout and starts an "authentication proxy" on a random local loopback port; the proxy
+// exchanges the token for a Cookie, then injects Cookie and Host into every forwarded request. The webview and
+// the extension's own /api calls all go through the proxy — without disabling any dsh security mechanism, and transparently throughout.
 // =====================================================================
 
 const AUTH_PROXY_STATE_KEY = 'dsh.webAuth.tokenCache';
 
 /**
- * dshPanel.url 是否指向回环地址（以扩展宿主视角）。
+ * Whether dshPanel.url points to a loopback address (from the extension host's perspective).
  *
- * 扩展声明 `extensionKind: ["workspace"]`，所以本地 / WSL Remote / Remote-SSH /
- * Dev Containers 下扩展宿主都与 dsh 同机：只要 url 是回环地址，宿主就能直连，
- * 受管认证代理也就能建起来（代理监听宿主回环）。区别只在「客户端 webview 能否
- * 直接访问宿主的 127.0.0.1」——WSL 可以（VS Code 的 localhost 转发），真远程不行，
- * 需要 asExternalUri 把代理端口转发一次（见 toClientUrl）。
+ * The extension declares `extensionKind: ["workspace"]`, so under local / WSL Remote / Remote-SSH /
+ * Dev Containers the extension host runs on the same machine as dsh: as long as the url is a loopback address, the host can connect directly,
+ * and the managed authentication proxy can also be created (the proxy listens on the host's loopback). The only difference is "whether the client webview can
+ * directly reach the host's 127.0.0.1" — WSL can (VS Code's localhost forwarding), while true remote cannot
+ * and needs asExternalUri to forward the proxy port once (see toClientUrl).
  * @returns {boolean}
  */
 function isLocalLoopbackTarget() {
@@ -697,9 +697,9 @@ function isLocalLoopbackTarget() {
 }
 
 /**
- * 是否处于「真远程」窗口：Remote-SSH / Dev Containers 等，客户端 webview 访问不到
- * 宿主的 127.0.0.1，必须经 asExternalUri 把端口转发到客户端。
- * WSL Remote 例外：VS Code 的 localhost 转发让 Windows 侧直达 WSL 回环，无需转发。
+ * Whether this is a "true remote" window: Remote-SSH / Dev Containers, etc., where the client webview cannot reach
+ * the host's 127.0.0.1 and the port must be forwarded to the client via asExternalUri.
+ * WSL Remote is the exception: VS Code's localhost forwarding lets the Windows side reach the WSL loopback directly, so no forwarding is needed.
  * @returns {boolean}
  */
 function needsPortForwarding() {
@@ -707,11 +707,11 @@ function needsPortForwarding() {
 }
 
 /**
- * 把「扩展宿主可达的地址」转换成「客户端 webview/浏览器可达的地址」。
- * 真远程经 vscode.env.asExternalUri 建立端口转发（返回客户端本机转发地址或隧道域名），
- * 本地 / WSL 原样返回（行为不变）。
+ * Convert an "extension-host-reachable address" into a "client webview/browser-reachable address".
+ * For true remote, establish port forwarding via vscode.env.asExternalUri (returning a client-local forwarded address or tunnel domain);
+ * for local / WSL, return it unchanged (behavior is unchanged).
  * @param {string} url
- * @returns {Promise<{url: string, forwarded: boolean}>} forwarded=false 表示无需转发或转发失败
+ * @returns {Promise<{url: string, forwarded: boolean}>} forwarded=false means no forwarding is needed or forwarding failed
  */
 async function toClientUrlInfo(url) {
   if (!needsPortForwarding()) return { url, forwarded: false };
@@ -726,7 +726,7 @@ async function toClientUrlInfo(url) {
 }
 
 /**
- * toClientUrlInfo 的简写：只要地址（转发失败时退回宿主地址）。
+ * Shorthand for toClientUrlInfo: return just the address (falling back to the host address if forwarding fails).
  * @param {string} url
  * @returns {Promise<string>}
  */
@@ -734,7 +734,7 @@ async function toClientUrl(url) {
   return (await toClientUrlInfo(url)).url;
 }
 
-/** 与 dsh 服务端一致的 Host 归一化：new URL('http://' + host).host。 */
+/** Host normalization matching the dsh server: new URL('http://' + host).host. */
 function normAuthority(hostHeader) {
   try {
     return new URL('http://' + String(hostHeader || '')).host;
@@ -747,7 +747,7 @@ function isLoopbackHostname(hostname) {
   return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(hostname);
 }
 
-/** 回环认证链接的 token 不属于服务地址，不能进入 iframe 基址、错误提示或缓存键。 */
+/** The token in a loopback authentication link is not part of the service address and must not enter the iframe base URL, error messages, or cache keys. */
 function splitDshTarget(raw) {
   try {
     const u = new URL(raw);
@@ -771,7 +771,7 @@ function dshAuthTargetKey(raw) {
   } catch { return raw; }
 }
 
-/** 排障只展示连接端点，不展示 URL 查询、路径中的认证参数或用户名。 */
+/** For troubleshooting, show only the connection endpoint, not URL queries, authentication parameters in the path, or the username. */
 function dshConnectionHint(raw) {
   try {
     const url = new URL(raw);
@@ -783,22 +783,22 @@ function tokenForTarget(url) {
   return dshLaunchTokenTarget === dshAuthTargetKey(url) ? dshLaunchToken : null;
 }
 
-/** 从认证链接或裸令牌字符串中提取 token 参数值。 */
+/** Extract the token parameter value from an authentication link or a bare token string. */
 function extractTokenParam(input) {
   const s = String(input || '').trim();
-  if (/^[A-Za-z0-9_.\-]{16,}$/.test(s)) return s; // 本身就是令牌
+  if (/^[A-Za-z0-9_.\-]{16,}$/.test(s)) return s; // Already a token
   const m = s.match(/[?&]token=([A-Za-z0-9_.\-]+)/);
   return m ? m[1] : null;
 }
 
 /**
- * 学习/更新 dsh 启动令牌（来自 stdout 行或用户粘贴的认证链接）。
- * 更新后立即为代理的本机来源（127.0.0.1 / localhost）静默换发 Cookie，
- * 并把令牌缓存进 globalState，供其他 VS Code 窗口 / 重载后复用（免打扰）。
+ * Learn/update the dsh launch token (from a stdout line or an authentication link pasted by the user).
+ * After an update, immediately and silently exchange a Cookie for the proxy's local origins (127.0.0.1 / localhost),
+ * and cache the token in globalState for reuse by other VS Code windows / after a reload (without interruption).
  * @param {string} tokenOrUrl
- * @returns {boolean} 是否成功提取到令牌
+ * @returns {boolean} Whether the token was extracted successfully
  */
-/** 记录/持久化 dsh 的 web 认证能力（true=支持，false=老版无认证）。 */
+/** Record/persist dsh's web authentication capability (true = supported, false = old version without authentication). */
 function setDshAuthCapable(value) {
   dshAuthCapable = value;
   if (gContext) {
@@ -827,11 +827,11 @@ function learnDshToken(tokenOrUrl, url = getUrl()) {
 }
 
 /**
- * 确保本地受管认证代理已启动（127.0.0.1 随机端口，仅本机可访问）。
- * 目标非回环地址、或真远程场景被 dshPanel.remoteAuthProxy 关闭时返回 null（维持原直连行为）。
+ * Ensure the local managed authentication proxy is running (random 127.0.0.1 port, accessible only locally).
+ * Return null if the target is non-loopback or if dshPanel.remoteAuthProxy is disabled in a true remote scenario (keeping the original direct behavior).
  * @returns {Promise<object|null>}
  */
-/** 当前场景是否应启用受管认证代理：回环目标；真远程还需用户未关闭 remoteAuthProxy。 */
+/** Whether the managed authentication proxy should be enabled in this scenario: loopback target; true remote also requires that the user has not disabled remoteAuthProxy. */
 function authProxyWanted() {
   if (!isLocalLoopbackTarget()) return false;
   if (needsPortForwarding() && !cfg().get('dshPanel.remoteAuthProxy', true)) return false;
@@ -840,7 +840,7 @@ function authProxyWanted() {
 
 async function ensureAuthProxy() {
   if (!authProxyWanted()) {
-    // 配置把代理关掉（或目标改成非回环）时，及时释放旧代理，避免残留监听。
+    // When configuration disables the proxy (or the target becomes non-loopback), promptly release the old proxy to avoid a lingering listener.
     if (authProxy) {
       const old = authProxy;
       authProxy = null;
@@ -852,7 +852,7 @@ async function ensureAuthProxy() {
   const remote = needsPortForwarding();
   if (authProxy) {
     if (authProxy.target() !== getUrl() || authProxy.remoteMode() !== remote) {
-      // 目标/远程模式被改配置：旧 Cookie/令牌/来源白名单对新实例无效，整组重建。
+      // Target/remote mode changed in configuration: old Cookies/tokens/origin allowlist are invalid for the new instance; rebuild the whole set.
       const old = authProxy;
       authProxy = null;
       authProxyPromise = null;
@@ -876,14 +876,14 @@ async function ensureAuthProxy() {
       return null;
     }
     authProxy = proxy;
-    // 优先复用其他窗口/上次会话缓存的令牌与认证能力标记，尽量无感。
+    // Prefer reusing tokens and the authentication capability flag cached by other windows/previous sessions, to stay as transparent as possible.
     if (gContext) {
       try {
         if (dshAuthCapable === undefined) {
           const cap = gContext.globalState.get('dsh.authCapable');
           if (typeof cap === 'boolean') dshAuthCapable = cap;
         }
-      } catch { /* 忽略缓存读取失败 */ }
+      } catch { /* Ignore cache read failure */ }
     }
     const url = proxy.target();
     let cachedToken = null;
@@ -893,12 +893,12 @@ async function ensureAuthProxy() {
         if (cache && dshAuthTargetKey(cache.target) === dshAuthTargetKey(url) && typeof cache.token === 'string') {
           cachedToken = cache.token;
         }
-      } catch { /* 忽略缓存读取失败 */ }
+      } catch { /* Ignore cache read failure */ }
     }
     const configured = splitDshTarget(getConfiguredUrl());
     const explicitToken = dshAuthTargetKey(configured.url) === dshAuthTargetKey(url) ? configured.token : null;
     activeProxyConfiguredToken = explicitToken;
-    // stdout / 用户刚粘贴的令牌优先。配置地址里若残留旧令牌，不覆盖已知可用的 Cookie。
+    // A token from stdout / just pasted by the user takes priority. If the configured URL contains a stale token, do not overwrite a known working Cookie.
     const learned = tokenForTarget(url);
     if (learned) proxy.onToken(learned);
     else if (explicitToken) proxy.onToken(explicitToken, cachedToken);
@@ -906,50 +906,50 @@ async function ensureAuthProxy() {
     return proxy;
   })();
   const result = await authProxyPromise;
-  if (result === null) authProxyPromise = null; // 失败允许下次重试
+  if (result === null) authProxyPromise = null; // Allow a retry next time after failure
   return result;
 }
 
 /**
- * 创建认证代理 HTTP 服务器：
- * - 监听 127.0.0.1 随机端口（localhost 亦可访问，服务于标签页 origin 隔离）；
- * - 每个来源 authority（请求 Host）独立持有换取到的签名 Cookie；
- * - 转发时注入 Host 与 Cookie；遇 401 且持有令牌时自动重换并重试一次；
- * - 响应剥离 Set-Cookie（Cookie 由代理持有，不进 webview 第三方上下文）；
- * - WebSocket 升级按原头转发并双向透传（注入 Host/Cookie）。
+ * Create the authentication proxy HTTP server:
+ * - Listen on a random 127.0.0.1 port (localhost is accessible too, serving tab origin isolation);
+ * - Each origin authority (request Host) holds its own exchanged signed Cookie;
+ * - Inject Host and Cookie when forwarding; on 401 while holding a token, automatically exchange again and retry once;
+ * - Strip Set-Cookie from responses (the proxy holds the Cookie, so it does not enter the webview's third-party context);
+ * - Forward WebSocket upgrades with the original headers and pass through bidirectionally (injecting Host/Cookie).
  *
- * 远程窗口（Remote-SSH / Dev Containers）下的额外约束：代理经 asExternalUri 把端口
- * 转发给客户端后，服务器回环上就多了一个可被同机其他用户枚举到的端口。因此 remote
- * 模式会对**无密钥请求**要求 Host 属于「扩展已经转发给客户端的 authority」白名单
- * （acceptClientAuthority 登记），扩展自身的请求用 x-dsh-proxy-key 头放行；其他一律 403。
- * 本地模式保持原行为（Host 即代理自身 authority），不做额外校验。
- * @param {string} targetUrl dsh web 服务地址
+ * Extra constraint in remote windows (Remote-SSH / Dev Containers): once the proxy port is forwarded
+ * to the client via asExternalUri, there is an additional port on the server's loopback that other users on the same machine can enumerate. Therefore remote
+ * mode requires the Host of **keyless requests** to belong to the allowlist of "authorities the extension has already forwarded to the client"
+ * (registered by acceptClientAuthority); the extension's own requests are admitted by the x-dsh-proxy-key header; everything else gets 403.
+ * Local mode keeps the original behavior (Host is the proxy's own authority) with no additional validation.
+ * @param {string} targetUrl dsh web service address
  * @param {{remote?: boolean}} [options]
- * @returns {Promise<object>} 代理句柄
+ * @returns {Promise<object>} Proxy handle
  */
 function createAuthProxy(targetUrl, options) {
   return new Promise((resolve, reject) => {
     const target = new URL(targetUrl);
     const targetPort = Number(target.port) || (target.protocol === 'https:' ? 443 : 80);
     const remoteMode = !!(options && options.remote);
-    // 扩展自身访问代理的共享密钥（远程模式下无密钥只能靠客户端 authority 白名单）。
+    // Shared key for the extension's own access to the proxy (in remote mode, keyless requests can only rely on the client authority allowlist).
     const proxyKey = crypto.randomBytes(24).toString('base64url');
-    // iframe 首次跨站导航的专用能力：不能仅凭 Host 或跨站请求头放行，
-    // 否则任意网页都可能借代理注入的认证 Cookie 绕过 DSH 的浏览器围栏。
+    // Dedicated capability for the iframe's initial cross-site navigation: Host or cross-site request headers alone must not authorize it,
+    // otherwise any web page could use the authentication Cookie injected by the proxy to bypass DSH's browser fence.
     const embedKey = crypto.randomBytes(32).toString('base64url');
     const embedParam = '__dsh_vscode_embed';
-    const clientAuthorities = new Set(); // 已转发给客户端的 authority（远程模式白名单）
+    const clientAuthorities = new Set(); // Authorities already forwarded to the client (remote-mode allowlist)
     const cookies = new Map(); // authority -> 'name=value'
-    const exchanges = new Map(); // authority -> { token, promise }（同一令牌并发去重）
+    const exchanges = new Map(); // authority -> { token, promise } (deduplicate concurrent exchanges for the same token)
     let token = null;
     let port = 0;
 
-    /** 扩展自身请求带的密钥头（本地模式同样发送，代理侧本地不校验，无副作用）。 */
+    /** Key header sent on the extension's own requests (also sent in local mode; the local proxy does not validate it, so there is no side effect). */
     function keyHeaders() {
       return { 'x-dsh-proxy-key': proxyKey };
     }
 
-    /** 远程模式：无密钥请求只放行已登记给客户端的 authority。 */
+    /** Remote mode: keyless requests are allowed only for authorities registered for the client. */
     function allowsRequest(req) {
       if (!remoteMode) return true;
       if (req.headers && req.headers['x-dsh-proxy-key'] === proxyKey) return true;
@@ -957,7 +957,7 @@ function createAuthProxy(targetUrl, options) {
       return !!(authority && clientAuthorities.has(authority));
     }
 
-    /** 为指定 authority 换发 Cookie（GET /?token=，Host 指向代理自身 authority）。 */
+    /** Issue a Cookie for the specified authority (GET /?token=, with Host pointing to the proxy's own authority). */
     function exchangeFor(authority) {
       const key = normAuthority(authority) || String(authority);
       const exchangeToken = token;
@@ -995,7 +995,7 @@ function createAuthProxy(targetUrl, options) {
       return p;
     }
 
-    /** 令牌到位后为两个本机来源静默预换 Cookie。 */
+    /** Once the token is available, silently pre-exchange Cookies for both local origins. */
     async function preAuth() {
       if (!token) return false;
       const [baseCookie] = await Promise.all([
@@ -1005,7 +1005,7 @@ function createAuthProxy(targetUrl, options) {
       return !!baseCookie;
     }
 
-    /** 无 Cookie 时的鉴权探测：直接访问上游首页的状态码（401 = 需认证）。 */
+    /** Authentication probe when there is no Cookie: request the upstream index directly and return its status code (401 = authentication required). */
     function probeIndexStatus(timeoutMs = 4000) {
       return new Promise((done) => {
         try {
@@ -1028,7 +1028,7 @@ function createAuthProxy(targetUrl, options) {
       });
     }
 
-    /** 端到端自检：请求代理自身首页（走完整转发链），200 即「webview 可用」。 */
+    /** End-to-end self-check: request the proxy's own index (through the full forwarding chain); 200 means "webview is usable". */
     function probeSelf(timeoutMs = 2500) {
       return new Promise((done) => {
         try {
@@ -1050,13 +1050,13 @@ function createAuthProxy(targetUrl, options) {
       });
     }
 
-    /** 只有持有随机能力的 iframe 导航可移除跨站标记；其余请求保留上游围栏。 */
+    /** Only an iframe navigation carrying the random capability may have the cross-site marker removed; other requests retain the upstream fence. */
     function embedNavigation(req) {
       let url;
       try { url = new URL(req.url, 'http://proxy.invalid'); } catch { return { allowed: false, hasParam: false, path: req.url }; }
       const keys = url.searchParams.getAll(embedParam);
       if (!keys.length) return { allowed: false, hasParam: false, path: req.url };
-      url.searchParams.delete(embedParam); // 能力不能泄漏到上游 DSH 或其访问日志
+      url.searchParams.delete(embedParam); // The capability must not leak to upstream DSH or its access logs
       const supplied = Buffer.from(keys[0]);
       const expected = Buffer.from(embedKey);
       const authority = normAuthority(req.headers.host);
@@ -1069,7 +1069,7 @@ function createAuthProxy(targetUrl, options) {
       return { allowed, panelDocument, hasParam: true, path: url.pathname + url.search };
     }
 
-    /** 清理 hop-by-hop 头，注入 Host/Cookie 后转发。 */
+    /** Remove hop-by-hop headers, inject Host/Cookie, and forward. */
     function buildForwardHeaders(req, authority, cookieValue, embedAllowed) {
       const headers = { ...req.headers };
       delete headers.host;
@@ -1083,7 +1083,7 @@ function createAuthProxy(targetUrl, options) {
       return headers;
     }
 
-    /** 普通 HTTP 转发（含 401 自动重换重试一次）。 */
+    /** Normal HTTP forwarding (includes automatically re-exchanging and retrying once on 401). */
     async function forward(req, res) {
       const authority = normAuthority(req.headers.host) || `127.0.0.1:${port}`;
       const embed = embedNavigation(req);
@@ -1094,7 +1094,7 @@ function createAuthProxy(targetUrl, options) {
         const fresh = await exchangeFor(authority);
         if (fresh && fresh !== cookie) status = await attempt(fresh);
       }
-      // 上游 401 在第一次转发时被截获以重试；最终仍失败必须结束响应，否则面板一直空白。
+      // Upstream 401 is intercepted on the first forward for a retry; if it still fails, the response must be ended or the panel stays blank forever.
       if (status === 401 && !res.headersSent) {
         res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
         res.end('DeepSeek Harness：认证已失效或尚未完成（HTTP 401）。请刷新面板并粘贴当前实例的认证链接；无需重启服务。');
@@ -1115,14 +1115,14 @@ function createAuthProxy(targetUrl, options) {
               headers: buildForwardHeaders(req, authority, cookieValue, embed.allowed)
             }, (ures) => {
               if (ures.statusCode === 401) {
-                // 只淘汰刚被拒绝的 Cookie，不覆盖并发请求刚换发的新 Cookie。
+                // Evict only the Cookie that was just rejected; do not overwrite a fresh Cookie just exchanged by a concurrent request.
                 if (cookieValue && cookies.get(authority) === cookieValue) cookies.delete(authority);
                 ures.resume();
                 finish(401);
                 return;
               }
               if (ures.statusCode === 403 && embed.panelDocument) {
-                // 不修改 Host / Origin 信任规则；只向本扩展授权的主页面解释真实上游拒绝。
+                // Do not alter Host / Origin trust rules; only explain the real upstream rejection to the main page authorized by this extension.
                 ures.resume();
                 res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
                 res.end('DeepSeek Harness：DSH 拒绝了面板请求（HTTP 403）。' + (remoteMode
@@ -1135,7 +1135,7 @@ function createAuthProxy(targetUrl, options) {
               delete outHeaders['set-cookie'];
               delete outHeaders['transfer-encoding'];
               delete outHeaders['connection'];
-              // 文档 URL 含能力值，不允许导航到其他站点时作为 Referer 泄漏。
+              // The document URL contains the capability value and must not leak as a Referer when navigating to another site.
               if (embed.hasParam) {
                 outHeaders['referrer-policy'] = 'no-referrer';
                 outHeaders['cache-control'] = 'no-store';
@@ -1162,7 +1162,7 @@ function createAuthProxy(targetUrl, options) {
       }
     }
 
-    /** WebSocket 升级透传（注入 Host/Cookie，原始字节双向转发）。 */
+    /** Pass through WebSocket upgrades (inject Host/Cookie and forward raw bytes in both directions). */
     function onUpgrade(req, socket, head) {
       if (!allowsRequest(req)) {
         try {
@@ -1172,7 +1172,7 @@ function createAuthProxy(targetUrl, options) {
         return;
       }
       const authority = normAuthority(req.headers.host) || `127.0.0.1:${port}`;
-      // 即使能力被错误用于 WebSocket，也不能将它转发给上游或清理跨站标记。
+      // Even if the capability is mistakenly used on a WebSocket, it must not be forwarded upstream or remove the cross-site marker.
       const path = embedNavigation(req).path;
       const cookie = cookies.get(authority) || null;
       const headers = { ...req.headers };
@@ -1209,7 +1209,7 @@ function createAuthProxy(targetUrl, options) {
         }
       });
       upstream.on('response', (ures) => {
-        // 上游拒绝升级（如 401/404）：把状态原样回给客户端。
+        // Upstream refused the upgrade (such as 401/404): return the status verbatim to the client.
         const chunks = [];
         ures.on('data', (c) => chunks.push(c));
         ures.on('end', () => {
@@ -1231,7 +1231,7 @@ function createAuthProxy(targetUrl, options) {
 
     const server = http.createServer((req, res) => {
       if (!allowsRequest(req)) {
-        // 远程模式：无密钥且 Host 不在客户端转发白名单（同机他人枚举到该端口的典型请求）。
+        // Remote mode: no key and Host is not in the client forwarding allowlist (a typical request from another user on the same machine who enumerated the port).
         try {
           res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
           res.end('DeepSeek Harness 认证代理：拒绝未授权的来源');
@@ -1251,7 +1251,7 @@ function createAuthProxy(targetUrl, options) {
         port: () => port,
         remoteMode: () => remoteMode,
         baseUrl: () => `http://127.0.0.1:${port}`,
-        /** 仅供受信 VS Code 面板嵌入；不要用于普通浏览器链接或日志。 */
+        /** For trusted VS Code panel embedding only; do not use in ordinary browser links or logs. */
         embedUrl: (url) => {
           const u = new URL(url);
           u.searchParams.set(embedParam, embedKey);
@@ -1265,9 +1265,9 @@ function createAuthProxy(targetUrl, options) {
         hasCookieForBase: () => cookies.has(`127.0.0.1:${port}`),
         hasCookieForTab: () => cookies.has(`localhost:${port}`),
         token: () => token,
-        /** 扩展自身访问代理的密钥头（远程模式下无密钥请求会被 403）。 */
+        /** Key header for the extension's own access to the proxy (keyless requests receive 403 in remote mode). */
         keyHeaders,
-        /** 登记一个已转发给客户端的 authority（远程模式白名单，来自 asExternalUri 结果）。 */
+        /** Register an authority already forwarded to the client (remote-mode allowlist, from the asExternalUri result). */
         acceptClientAuthority: (authority) => {
           const norm = normAuthority(authority);
           if (norm) clientAuthorities.add(norm);
@@ -1280,7 +1280,7 @@ function createAuthProxy(targetUrl, options) {
           tokenKnown: !!token,
           authedAuthorities: [...cookies.keys()]
         }),
-        /** 供「在浏览器中打开」：携带当前令牌的认证链接（真实浏览器可自行换 Cookie）。 */
+        /** For "Open in Browser": an authentication link carrying the current token (a real browser can exchange its own Cookie). */
         authenticatedUrl: () => {
           if (!token) return targetUrl;
           try {
@@ -1297,7 +1297,7 @@ function createAuthProxy(targetUrl, options) {
         onToken: (t, fallback) => {
           token = t;
           preAuth().then((authenticated) => {
-            // 配置里可能残留重启前的链接。只在本次换发失败且尚无更新令牌时试缓存。
+            // The configuration may contain a link left over from before a restart. Only try the cache if this exchange fails and there is no newer token.
             if (!authenticated && token === t && fallback && fallback !== t) {
               token = fallback;
               return preAuth();
@@ -1307,7 +1307,7 @@ function createAuthProxy(targetUrl, options) {
         exchangeFor,
         probeIndexStatus,
         probeSelf,
-        /** 等待基础来源（127.0.0.1）的 Cookie 就绪或超时；无令牌时立即返回。 */
+        /** Wait for the base origin's (127.0.0.1) Cookie to become ready or time out; return immediately when there is no token. */
         waitAuthed: (ms = 8000) => new Promise((done) => {
           if (!token || cookies.has(`127.0.0.1:${port}`)) { done(); return; }
           const t0 = Date.now();
@@ -1329,7 +1329,7 @@ function createAuthProxy(targetUrl, options) {
   });
 }
 
-/** 无代理时对 dsh 首页做直接状态探测（401 = 新版需要认证，用于让引导可达）。 */
+/** Without a proxy, probe the dsh index status directly (401 = new version requires authentication, used to keep the guidance reachable). */
 function probeDirectIndexStatus(timeoutMs = 4000) {
   return new Promise((done) => {
     try {
@@ -1355,15 +1355,15 @@ function probeDirectIndexStatus(timeoutMs = 4000) {
 }
 
 /**
- * 为面板解析最终展示地址：
- * - 代理可用且 Cookie 就绪 → 代理地址（webview 由此获得无感认证）；
- * - 代理可用但未认证且上游 401 → { unauthorized: true }（引导接管）；
- * - 无代理（真远程/非回环）但直连探测到 401 → { unauthorized: true }（让中文引导
- *   与「在浏览器中打开（携带令牌）」可达，不再让用户面对英文 401 原文）；
- * - 其余（本地老版 dsh / 无认证远程）→ 原直连展示地址；
- * - 真远程还需要把地址经 asExternalUri 转发给客户端：转发失败时返回
- *   { forwardFailed: true, reason }，由调用方给出可读错误页而不是白屏。
- * @param {boolean} isTab 是否标签页模式
+ * Resolve the final display address for the panel:
+ * - Proxy available and Cookie ready → proxy address (webview gets transparent authentication);
+ * - Proxy available but unauthenticated and upstream returns 401 → { unauthorized: true } (guidance takes over);
+ * - No proxy (true remote/non-loopback) but direct probe returns 401 → { unauthorized: true } (so the Chinese guidance
+ *   and "Open in Browser (with token)" remain reachable, instead of showing the user the raw English 401 text);
+ * - Otherwise (local older dsh / remote without authentication) → original direct display address;
+ * - True remote also needs to forward the address to the client via asExternalUri: if forwarding fails, return
+ *   { forwardFailed: true, reason }, so the caller can show a readable error page rather than a blank screen.
+ * @param {boolean} isTab Whether in tab mode
  * @returns {Promise<{displayUrl: string} | {unauthorized: true} | {forwardFailed: true, reason: string}>}
  */
 async function resolvePanelTarget(isTab) {
@@ -1375,8 +1375,8 @@ async function resolvePanelTarget(isTab) {
     if (proxy.hasCookieForBase()) {
       displayUrl = isTab ? proxy.urlForTab() : proxy.baseUrl();
       usingProxy = true;
-      // 端到端就绪确认：代理链路（注入 Cookie → 上游 → 回包）拿到 200 才交给
-      // iframe，避免 dsh 半就绪（端口已监听但插件/连接未加载完）导致首次加载失败。
+      // End-to-end readiness confirmation: hand over to the iframe only after the proxy chain (inject Cookie → upstream → response) gets 200,
+      // avoiding first-load failure when dsh is only partially ready (port listening but plugins/connection not fully loaded).
       const deadline = Date.now() + 6000;
       let status = 0;
       while (Date.now() < deadline) {
@@ -1384,29 +1384,29 @@ async function resolvePanelTarget(isTab) {
         if (status === 200) break;
         await sleep(400);
       }
-      // 同地址的外部实例重启后，缓存 Cookie 可能已经失效。等待启动宽限后若仍为
-      // 401，进入粘贴认证链接流程，而不是把同样无法认证的 iframe 交给面板。
+      // After an external instance at the same address restarts, the cached Cookie may no longer be valid. After the startup grace period, if it is still
+      // 401, enter the paste-authentication-link flow instead of handing the panel an iframe that still cannot authenticate.
       if (status === 401) return { unauthorized: true };
     }
   }
   if (!displayUrl) {
     displayUrl = isTab ? getTabDisplayUrl(getUrl()) : getUrl();
-    // 无代理（非回环 / 远程代理已关闭 / 创建失败）或代理未认证：探测直连状态，
-    // 401 时返回引导（老版本 dsh 无认证则照旧直连）。
+    // No proxy (non-loopback / remote proxy disabled / creation failed) or proxy unauthenticated: probe the direct connection status,
+    // and on 401 return guidance (an older dsh without authentication connects directly as before).
     const status = proxy ? await proxy.probeIndexStatus() : await probeDirectIndexStatus();
     if (status === 401) return { unauthorized: true };
-    // 非受管的部署可能对 Node 探针和浏览器采取不同策略，不以探针 403 代替实际导航。
+    // Unmanaged deployments may apply different policies to Node probes than to browsers; do not treat a probe's 403 as equivalent to actual navigation.
     if (proxy && status === 403) return {
       forwardFailed: true,
       reason: 'DSH 拒绝了面板连接（HTTP 403）。请检查 DSH 的来源信任规则和转发地址；不要关闭安全检查。'
     };
   }
-  // 真远程（Remote-SSH / Dev Containers）：把「宿主可达」的地址经 asExternalUri
-  // 转发成「客户端可达」的地址，webview iframe 才能加载。
+  // True remote (Remote-SSH / Dev Containers): forward the "host-reachable" address via asExternalUri
+  // into a "client-reachable" address so the webview iframe can load it.
   const info = await toClientUrlInfo(displayUrl);
   if (needsPortForwarding() && !info.forwarded) {
-    // asExternalUri 失败（端口转发被禁用/被拒）：如果继续返回宿主地址，webview 只会
-    // 白屏或连接失败且没有可读原因——这里直接返回可读错误，便于用户自查。
+    // asExternalUri failed (port forwarding disabled/denied): if we keep returning the host address, the webview will only
+    // show a blank screen or connection failure with no readable reason — return a readable error here instead, so the user can diagnose it.
     return {
       forwardFailed: true,
       reason: '面板地址端口转发失败：无法把服务器回环地址经 VS Code 端口转发暴露给客户端' +
@@ -1415,23 +1415,23 @@ async function resolvePanelTarget(isTab) {
   }
   const clientUrl = info.url;
   if (proxy && clientUrl !== displayUrl) {
-    // 登记转发后的 authority：远程模式下代理只放行来自该 authority 的匿名请求，
-    // 同机他人直接扫宿主回环端口会被 403。
+    // Register the forwarded authority: in remote mode the proxy allows anonymous requests only from that authority,
+    // so other users on the same machine scanning the host loopback port directly receive 403.
     try { proxy.acceptClientAuthority(new URL(clientUrl).host); } catch { /* noop */ }
   }
   return { displayUrl: usingProxy ? proxy.embedUrl(clientUrl) : clientUrl };
 }
 
 /**
- * 认证引导（免打扰策略：仅在确认 401 且无法静默认证时触发，且带 3 分钟冷却）：
- * 优先提供不中断服务的粘贴流程；重启仍需显式选择及确认。
+ * Authentication guidance (interruption-avoidance policy: triggered only after confirming 401 and that silent authentication is unavailable, with a 3-minute cooldown):
+ * Prefer the paste flow that does not interrupt service; restarting still requires an explicit choice and confirmation.
  * @param {boolean} isTab
  */
 function maybeGuideAuth(isTab) {
   const now = Date.now();
   if (now - lastAuthPromptAt < 3 * 60 * 1000) return;
   lastAuthPromptAt = now;
-  const hasProxy = !!authProxy; // 无代理 = 真远程/非回环：给浏览器认证出路
+  const hasProxy = !!authProxy; // No proxy = true remote/non-loopback: offer a browser authentication path
   const restartAction = 'Restart and take over dsh web…';
   const actions = hasProxy
     ? ['Paste the verification link', restartAction]
@@ -1466,7 +1466,7 @@ function maybeGuideAuth(isTab) {
     } else if (choice === 'Open in browser (with token)') {
       await vscode.commands.executeCommand('dshPanel.openInBrowser');
       lastAuthPromptAt = 0;
-      // 浏览器完成认证后，用户可手动刷新面板查看（真远程面板仍无法带 Cookie）。
+      // After completing authentication in the browser, the user can manually refresh the panel to view it (in true remote, the panel still cannot carry the Cookie).
     } else if (choice === '粘贴认证链接') {
       const input = await vscode.window.showInputBox({
         prompt: '粘贴 dsh web 启动时打印的认证链接（形如 http://127.0.0.1:3080/?token=…，整行粘贴即可）',
@@ -1482,21 +1482,21 @@ function maybeGuideAuth(isTab) {
   });
 }
 
-/** 当前代理的密钥头；无代理时返回 null（供扩展自身的 /api 请求附加）。 */
+/** Key header for the current proxy; returns null when there is no proxy (for attaching to the extension's own /api requests). */
 function remoteAuthProxyKey() {
   return (authProxy && typeof authProxy.keyHeaders === 'function') ? authProxy.keyHeaders() : null;
 }
 
 /**
- * 扩展自身访问 dsh /api 的基址：代理就绪时走代理（自动带认证）。
- * 远程窗口下代理同样可用（Remote-SSH / Dev Containers 中扩展宿主与 dsh 同机），
- * 只是 iframe 侧还要把代理端口经 asExternalUri 转发给客户端（见 resolvePanelTarget）。
+ * Base URL for the extension's own access to dsh /api: use the proxy when it is ready (automatically carries authentication).
+ * The proxy is also available in remote windows (in Remote-SSH / Dev Containers the extension host is on the same machine as dsh);
+ * only the iframe side additionally needs the proxy port forwarded to the client via asExternalUri (see resolvePanelTarget).
  */
 async function apiBase() {
   if (isLocalLoopbackTarget()) {
     const proxy = await ensureAuthProxy();
     if (proxy) {
-      // Cookie 可能尚未换发完成（dsh 刚启动）：短暂等待，避免打到裸地址吃 401。
+      // The Cookie exchange may not have completed yet (dsh just started): wait briefly to avoid hitting the bare address and getting 401.
       await proxy.waitAuthed(5000);
       if (proxy.hasCookieForBase()) {
         return proxy.baseUrl();
@@ -1507,9 +1507,9 @@ async function apiBase() {
 }
 
 /**
- * 「在浏览器中打开」的目标地址：优先携带启动令牌的认证链接（真实浏览器顶层导航
- * 可正常换取 Cookie）；真远程再经 asExternalUri 转发到客户端——否则在 Remote-SSH
- * 下打开的是**客户端本机**的 127.0.0.1:3080，而不是服务器上的 DSH。
+ * Target URL for "Open in Browser": prefer the authentication link carrying the launch token (top-level navigation in a real browser
+ * can exchange it for a Cookie normally); in true remote, forward it to the client via asExternalUri — otherwise under Remote-SSH
+ * you would open **client-local** 127.0.0.1:3080 instead of DSH on the server.
  * @returns {Promise<string>}
  */
 async function resolveBrowserUrl() {
@@ -1525,25 +1525,25 @@ async function resolveBrowserUrl() {
       const u = new URL(url);
       u.searchParams.set('token', token);
       url = u.toString();
-    } catch { /* 保持裸地址 */ }
+    } catch { /* Keep the bare address */ }
   }
   return toClientUrl(url);
 }
 
 /**
- * 启动 dsh web 进程。Windows 通过 shell 执行以命中 dsh.cmd shim。
- * 兼容新旧版本：--no-open 先经 `dsh web --help` 探测，老版本不支持时不传，
- * 避免未知参数导致启动失败。
+ * Start the dsh web process. On Windows, execute through a shell to reach the dsh.cmd shim.
+ * Compatible with old and new versions: probe --no-open first via `dsh web --help`, and omit it when an older version does not support it
+ * to avoid startup failure from an unknown argument.
  * @returns {Promise<import('child_process').ChildProcess>}
  */
 async function startDsh() {
-  // 使用 ensureDshInstalled 解析出的启动方式（PATH 上的 dsh / 官网桌面版内置 CLI / npx）。
-  // 兜底回退到配置的命令，避免异常时序下拿到空值。
+  // Use the invocation resolved by ensureDshInstalled (dsh on PATH / official desktop app's bundled CLI / npx).
+  // Fall back to the configured command to avoid getting an empty value under abnormal timing.
   const inv = dshInvocation || { cmd: getDshCommand(), prefix: [] };
-  // host/port 均已净化（getHost 白名单 / getPort 整数），cmd 经 sanitizeCommand
-  // 拒绝 shell 元字符——Semgrep detect-child-process 指示的 shell:true 在此数据流
-  // 下无注入面（win32 需 shell 命中 dsh.cmd shim，POSIX 不经 shell）。
-  // 纵深校验（PR #12 思路）：cmd 来自 getDshCommand()（已净化），此处再拒一次。
+  // host/port are both sanitized (getHost allowlist / getPort integer validation); cmd has been sanitized via sanitizeCommand
+  // to reject shell metacharacters — the shell:true flagged by Semgrep detect-child-process has no injection surface on this data flow
+  // (win32 needs a shell to reach the dsh.cmd shim; POSIX does not go through a shell).
+  // Defense in depth (PR #12 idea): cmd comes from getDshCommand() (already sanitized); reject it again here.
   if (typeof inv.cmd !== 'string' || inv.cmd === '' || SHELL_META_PATTERN.test(inv.cmd)) {
     throw new Error('dsh 命令包含 shell 元字符或为空，已拒绝启动');
   }
@@ -1553,17 +1553,17 @@ async function startDsh() {
     '--host', String(getHost()),
     '--port', String(getPort())
   ];
-  // dsh 0.1.2-rc 起的 web 浏览器认证由扩展自动完成（受管认证代理），
-  // 默认不再弹系统浏览器；需要保留旧行为时打开 dshPanel.openSystemBrowser。
-  // 老版本 dsh 不识别 --no-open：探测支持才传，探测失败按支持处理（仍有回退）。
+  // Web browser authentication added in dsh 0.1.2-rc is handled automatically by the extension (managed authentication proxy),
+  // so the system browser is no longer opened by default; enable dshPanel.openSystemBrowser to retain the old behavior.
+  // Older dsh versions do not recognize --no-open: pass it only if probing reports support; treat probe failure as supported (there is still a fallback).
   if (!cfg().get('dshPanel.openSystemBrowser', false) && (dshNoOpenBroken !== true)) {
     if (await dshWebSupportsNoOpen(inv)) {
       args.push('--no-open');
     }
   }
-  // Windows 经 cmd.exe 启动：含空格的 cmd 需区分两种形态——
-  //   a) 单个存在的可执行文件（带空格目录，含官网桌面版内置 dsh.cmd）→ 整体加引号；
-  //   b) 多 token 命令行前缀（如 "node C:\x\dsh.js"）→ 原样透传由 shell 分词（≤0.8.33 行为）。
+  // Windows launches through cmd.exe: commands containing spaces fall into two forms —
+  //   a) a single existing executable file (in a directory whose path contains spaces, including the official desktop app's bundled dsh.cmd) → quote the whole command;
+  //   b) a multi-token command-line prefix (such as "node C:\x\dsh.js") → pass through unchanged for shell tokenization (behavior in versions ≤0.8.33).
   const cmdText = shellCommandText(inv.cmd);
   const startupUrl = getUrl();
   const child = spawn(cmdText, args, {
@@ -1591,8 +1591,8 @@ async function startDsh() {
 }
 
 /**
- * 探测当前 dsh 的 web 子命令是否支持 --no-open（读 `dsh web --help` 输出）。
- * 结果按进程缓存；探测异常时按支持处理（保留 dshNoOpenBroken 回退兜底）。
+ * Probe whether the current dsh web subcommand supports --no-open (read the output of `dsh web --help`).
+ * Cache the result per process; on probe exceptions treat it as supported (retaining the dshNoOpenBroken fallback).
  * @param {{cmd: string, prefix: string[]}} inv
  * @returns {Promise<boolean>}
  */
@@ -1605,20 +1605,20 @@ async function dshWebSupportsNoOpen(inv) {
     dshNoOpenSupported = true;
   }
   if (dshNoOpenSupported === false) {
-    dshNoOpenBroken = true; // 老版本：不再尝试该参数（等待逻辑也直接跳过认证链接等待）
+    dshNoOpenBroken = true; // Old version: stop trying this flag (the wait logic also skips waiting for an authentication link entirely)
   }
   return dshNoOpenSupported;
 }
 
 /**
- * 逐行读取 dsh web 的 stdout：
- * - 捕获「完全启动」信号：任何 `dsh web: <url>` 打印行（新版带 token=，
- *   老版为纯 URL，都代表 dsh 自身就绪）；
- * - 带令牌的行交给 learnDshToken（认证代理据此换发 Cookie）；
- * - 不带令牌的行说明当前 dsh 无 web 认证（老版本），记 dshAuthCapable=false。
- * stderr 仅记录日志便于排障。
+ * Read dsh web stdout line by line:
+ * - Capture the "fully started" signal: any `dsh web: <url>` line (new versions include token=,
+ *   old versions print a plain URL; both mean dsh itself is ready);
+ * - Pass lines with a token to learnDshToken (the authentication proxy exchanges Cookies based on it);
+ * - Lines without a token mean this dsh has no web authentication (older version); record dshAuthCapable=false.
+ * stderr is only logged to help troubleshooting.
  * @param {import('child_process').ChildProcess} child
- * @param {string} startupUrl 启动时的目标地址；设置变化后不把旧进程的令牌发给新目标
+ * @param {string} startupUrl Target address at startup; after settings change, do not send the old process's token to the new target
  */
 function attachDshOutputReader(child, startupUrl) {
   let buf = '';
@@ -1634,11 +1634,11 @@ function attachDshOutputReader(child, startupUrl) {
         if (extractTokenParam(m[1])) {
           learnDshToken(m[1], startupUrl);
         } else if (dshAuthCapable !== true) {
-          setDshAuthCapable(false); // 老版 dsh：URL 无 token 参数
+          setDshAuthCapable(false); // Older dsh: URL has no token parameter
         }
       }
       if (line.indexOf('opening the default browser') >= 0) {
-        // --no-open 未生效（老版本不支持该参数等）：提示一次便于定位。
+        // --no-open had no effect (older version does not support it, etc.): notify once to help diagnose.
         console.warn('[DeepSeek Harness] dsh 自行打开了系统浏览器（--no-open 未生效）。' +
           '新版 dsh 由扩展自动抑制弹页；若仍弹页请检查 dshPanel.openSystemBrowser 与 dsh 配置。');
       }
@@ -1655,8 +1655,8 @@ function attachDshOutputReader(child, startupUrl) {
 }
 
 /**
- * 杀掉进程树。Windows 上 spawn 走 shell 时，child.kill() 只能杀 cmd.exe，
- * 需要 taskkill /t 才能连同真正的 node 进程一起结束。
+ * Kill the process tree. On Windows, when spawn goes through a shell, child.kill() only kills cmd.exe;
+ * taskkill /t is needed to terminate the actual node process as well.
  */
 function killTree(child) {
   if (!child || child.pid == null) return;
@@ -1675,8 +1675,8 @@ function killTree(child) {
 }
 
 /**
- * 确保 DSH 正在运行：检测 ->（未运行时）启动 -> 轮询等待就绪。
- * 返回是否成功就绪。
+ * Ensure DSH is running: check -> (if not running) start -> poll until ready.
+ * Returns whether it became ready successfully.
  * @returns {Promise<boolean>}
  */
 async function ensureRunning() {
@@ -1684,7 +1684,7 @@ async function ensureRunning() {
   const autoStart = cfg().get('dshPanel.autoStart', true);
 
   if (await checkUrl(url)) {
-    return true; // 已有服务，直接复用
+    return true; // Existing service, reuse it directly
   }
 
   if (!autoStart) {
@@ -1695,16 +1695,16 @@ async function ensureRunning() {
 }
 
 /**
- * 启动 dsh 并等待就绪（最多约 30 秒）。
- * 老版本 dsh 可能不识别 --no-open（启动即退出）：自动去掉该参数重试一次。
+ * Start dsh and wait until ready (about 30 seconds max).
+ * Older dsh may not recognize --no-open (it exits immediately on startup): automatically omit the flag and retry once.
  * @param {string} url
  * @returns {Promise<boolean>}
  */
 async function startDshAndWaitReady(url) {
-  // 记录启动前的「启动广播」快照：dsh 完全就绪（插件/连接加载完）才会打印
-  // `dsh web: <url>` 行——新版带 token=，老版为纯 URL。端口可达 ≠ 就绪，
-  // 过早渲染 iframe 会让前端在半就绪服务上启动失败（表现为重启后首次
-  // 加载不出来、刷新一次才好）。
+  // Record the "startup announcement" snapshot from before launch: dsh prints it only when fully ready (plugins/connections loaded)
+  // the `dsh web: <url>` line — new versions include token=, older versions have a plain URL. Port reachable ≠ ready,
+  // rendering the iframe too early causes the frontend to fail on a partially ready service (manifesting as the first load after a restart
+  // not loading until refreshed once).
   const announceBefore = dshBootAnnouncedAt;
   if (!await startDshAndAwaitPort(url)) {
     return false;
@@ -1712,7 +1712,7 @@ async function startDshAndWaitReady(url) {
   return await waitDshFullBoot(announceBefore);
 }
 
-/** 端口可达即返回（401 也算）；含「探测漏判 --no-open」时的一次去参重试。 */
+/** Return as soon as the port is reachable (even with 401); includes one retry without the flag when probing misjudges --no-open. */
 async function startDshAndAwaitPort(url) {
   startDsh().catch(() => {});
   for (let i = 0; i < 60; i++) {
@@ -1722,7 +1722,7 @@ async function startDshAndAwaitPort(url) {
     }
   }
   if (!dshNoOpenBroken && !cfg().get('dshPanel.openSystemBrowser', false)) {
-    // 兜底：探测误判（如 --help 输出异常）导致带参启动失败，去掉参数重试一次。
+    // Fallback: a probe misjudgment (such as abnormal --help output) causes launch with the flag to fail; remove the flag and retry once.
     startDsh().catch(() => {});
     for (let i = 0; i < 60; i++) {
       await sleep(500);
@@ -1735,11 +1735,11 @@ async function startDshAndAwaitPort(url) {
 }
 
 /**
- * 等待本次启动的 dsh 打印启动广播行（完全启动信号，新旧版本通用）。
- * - 「从不广播的安静 dsh」在 globalState 记忆（dsh.quietBoot），之后直接跳过；
- * - 广播超时的兜底：进程仍存活则放行（渲染前还有代理自检兜底），并记忆
- *   quietBoot，之后不再等待。
- * @param {number} announceBefore 启动前的广播时间戳快照
+ * Wait for this dsh launch to print its startup announcement line (fully started signal, common to old and new versions).
+ * - Remember a "quiet dsh that never announces" in globalState (dsh.quietBoot), and skip waiting thereafter;
+ * - Fallback for an announcement timeout: if the process is still alive, proceed (proxy self-check still backs rendering), and remember
+ *   quietBoot so we stop waiting thereafter.
+ * @param {number} announceBefore Snapshot of the announcement timestamp before launch
  * @returns {Promise<boolean>}
  */
 async function waitDshFullBoot(announceBefore) {
@@ -1751,10 +1751,10 @@ async function waitDshFullBoot(announceBefore) {
   while (Date.now() < deadline) {
     await sleep(250);
     if (managedChild === null) {
-      return false; // 启动即退出/被杀
+      return false; // Exited immediately on startup / killed
     }
     if (dshBootAnnouncedAt !== announceBefore) {
-      // 广播到位；带令牌时认证代理已开始预换 Cookie，稍候片刻。
+      // Announcement received; with a token, the authentication proxy has started pre-exchanging Cookies; wait a little longer.
       await sleep(300);
       return true;
     }
@@ -1762,7 +1762,7 @@ async function waitDshFullBoot(announceBefore) {
   if (managedChild === null) {
     return false;
   }
-  // 进程存活但始终没有广播行（极老版本的安静 dsh）：记忆后不再等待。
+  // Process is alive but never printed an announcement (a very old quiet dsh): remember it and stop waiting.
   if (gContext) {
     gContext.globalState.update('dsh.quietBoot', true).then(() => {}, () => {});
   }
@@ -1770,7 +1770,7 @@ async function waitDshFullBoot(announceBefore) {
 }
 
 /**
- * 并发去重：确保无论有多少视图同时 resolve，都只跑一次启动流程。
+ * Concurrency deduplication: ensure startup runs only once no matter how many views resolve concurrently.
  */
 function ensureRunningOnce() {
   if (!ensurePromise) {
@@ -1782,9 +1782,9 @@ function ensureRunningOnce() {
 }
 
 /**
- * 释放指定端口上监听的进程（best-effort）。
- * 用于「重启」：本窗口持有的 dsh 由 killTree 结束，这里再兜底清掉本窗口未持有的
- * dsh（外部启动 / 残留进程），确保新进程能成功绑定端口。仅在用户确认重启后调用。
+ * Release the process listening on the specified port (best-effort).
+ * Used for "Restart": dsh held by this window is terminated by killTree; this also cleans up any
+ * dsh not held by this window (externally started / leftover process) as a fallback, ensuring the new process can bind the port. Called only after the user confirms a restart.
  * @param {number} port
  * @returns {Promise<void>}
  */
@@ -1814,7 +1814,7 @@ function freePort(port) {
         }
       });
     } else {
-      // POSIX：fuser 优先，失败退回 lsof + kill。命令本身 best-effort，忽略退出码。
+      // POSIX: prefer fuser; if it fails, fall back to lsof + kill. The commands themselves are best-effort; ignore exit codes.
       exec(`fuser -k ${port}/tcp 2>/dev/null`, { timeout: 10000 }, () => {
         exec(`lsof -ti:${port} 2>/dev/null | xargs -r kill -9 2>/dev/null`, { timeout: 10000 }, () => resolve());
       });
@@ -1823,33 +1823,33 @@ function freePort(port) {
 }
 
 /**
- * 重启 dsh web：停掉当前 dsh、释放端口、重新启动并等待就绪。
- * 本窗口持有的 dsh 直接 killTree；本窗口未持有的（外部启动/残留）由 freePort 按端口释放，
- * 调用方需先征得用户确认，避免误杀其他窗口正在使用的 dsh。
- * @returns {Promise<boolean>} 是否重启成功就绪。
+ * Restart dsh web: stop the current dsh, free the port, start again, and wait until ready.
+ * If this window owns dsh, call killTree directly; if not owned (externally started/leftover), freePort releases it by port.
+ * The caller must first obtain the user's confirmation to avoid accidentally killing dsh used by other windows.
+ * @returns {Promise<boolean>} Whether the restart succeeded and is ready.
  */
 async function restartDsh() {
   const url = getUrl();
-  // 1. 结束本窗口启动的 dsh 进程树。
+  // 1. Terminate the dsh process tree started by this window.
   if (managedChild) {
     killTree(managedChild);
     managedChild = null;
   }
-  // 2. 释放端口（兜底外部启动 / 残留进程）。
+  // 2. Release the port (fallback for externally started / leftover processes).
   await freePort(getPort());
-  // 3. 等端口真正释放（最多约 5 秒）。
+  // 3. Wait for the port to actually be released (about 5 seconds max).
   for (let i = 0; i < 10; i++) {
     await sleep(500);
     if (!(await checkUrl(url))) break;
   }
-  // 4. 重新启动并等待就绪（最多约 30 秒；含 --no-open 兼容回退）。
+  // 4. Start again and wait until ready (about 30 seconds max; includes the --no-open compatibility fallback).
   return startDshAndWaitReady(url);
 }
 
 /**
- * 计算 iframe 的字体缩放比例。
- * DSH 对话正文基准字号为 16px，按 editor.fontSize / 16 缩放，
- * 使面板字号跟随编辑器；编辑器字号安全夹取到 8..72，缩放夹取到 0.5..2。
+ * Compute the iframe's font scaling ratio.
+ * The DSH conversation body base font size is 16px; scale by editor.fontSize / 16
+ * so the panel font size follows the editor; editor font size is safely clamped to 8..72, and scale to 0.5..2.
  * @returns {number}
  */
 function getFontScale() {
@@ -1862,7 +1862,7 @@ function getFontScale() {
 }
 
 /**
- * 生成一次性 CSP nonce，用于放行内联缩放监听脚本。
+ * Generate a one-time CSP nonce to allow the inline zoom listener script.
  * @returns {string}
  */
 function makeNonce() {
@@ -1933,8 +1933,8 @@ function buildErrorHtml(reason) {
 }
 
 /**
- * 标签页模式下的侧边栏占位页：DSH 已由标签页接管，侧边栏不再重复加载，
- * 避免两个 webview 同时加载 DSH 导致插件加载互斥（DSH 前端在 webview 双实例场景的限制）。
+ * Sidebar placeholder page in tab mode: DSH is already handled by the tab, so the sidebar no longer loads it again,
+ * avoiding two webviews loading DSH simultaneously and causing plugin loading exclusion (a DSH frontend limitation with two webview instances).
  */
 function buildSuspendedHtml() {
   return `<!DOCTYPE html>
@@ -1966,8 +1966,8 @@ function buildSuspendedHtml() {
 }
 
 /**
- * 把字符串编成可安全嵌入 <script> 的 JS 字面量（转义 `<`/`>`/`&` 与行分隔符，
- * 防止内容提前闭合脚本标签）。
+ * Encode a string as a JS literal that can be safely embedded in <script> (escape `<`/`>`/`&` and line separators
+ * to prevent the content from closing the script tag early).
  * @param {unknown} value
  * @returns {string}
  */
@@ -1981,17 +1981,17 @@ function jsonForScript(value) {
 }
 
 /**
- * 生成面板 HTML：内嵌 DSH Web GUI 的 iframe + 与 DSH 页面内插件通信的中继脚本。
- * @param {string} url 显示地址（DSH Web GUI）
- * @param {number} scale 字号缩放比例
- * @param {'revealAndOpen'|'revealOnly'|'off'} [requestedFileLinkMode] 工作区文件链接接管开关
+ * Generate the panel HTML: an iframe embedding the DSH Web GUI + a relay script for communicating with plugins inside the DSH page.
+ * @param {string} url Display address (DSH Web GUI)
+ * @param {number} scale Font scaling ratio
+ * @param {'revealAndOpen'|'revealOnly'|'off'} [requestedFileLinkMode] Workspace file link takeover switch
  * @returns {string}
  */
 function buildIframeHtml(url, scale, requestedFileLinkMode) {
-  // 解析显示地址，仅放行 http/https，并把其精确 origin 写入 frame-src，
-  // 不再通配整个本机回环地址段，保持 webview 沙箱最小权限。
-  // Remote 场景下 asExternalUri 可能返回带转发端口的 localhost 地址，也可能返回 HTTPS 转发域名，
-  // 这里都按其实际 origin 精确放行，因此两种形式都兼容。
+  // Parse the display address, allow only http/https, and add its exact origin to frame-src,
+  // instead of wildcarding the whole local loopback range, keeping the webview sandbox least-privileged.
+  // In Remote scenarios, asExternalUri may return a localhost address with a forwarded port, or an HTTPS forwarding domain;
+  // both are explicitly allowed here by their actual origin, so both forms are compatible.
   let target;
   try {
     target = new URL(url);
@@ -2001,13 +2001,13 @@ function buildIframeHtml(url, scale, requestedFileLinkMode) {
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
     throw new Error(`不允许的显示地址协议：${target.protocol}`);
   }
-  const origin = target.origin; // 形如 http://127.0.0.1:3080 或 https://xxxx.example.com
+  const origin = target.origin; // Format: http://127.0.0.1:3080 or https://xxxx.example.com
   const nonce = makeNonce();
   const s = Number.isFinite(scale) ? Math.min(2, Math.max(0.5, scale)) : 1;
-  // 工作区文件链接接管开关（off = 只做环境标记，不给握手回执，DSH 页面内的插件保持惰性）。
+  // Workspace file link takeover switch (off = only an environment marker, no handshake acknowledgment, and the plugin inside the DSH page stays dormant).
   const fileLinkMode = FILE_LINK_ACTIONS.includes(requestedFileLinkMode) && requestedFileLinkMode !== 'off' ? requestedFileLinkMode : 'off';
-  // 用 CSS zoom 缩放（重新布局、按设备分辨率渲染，任意字号下清晰），
-  // 不用 transform:scale（渲染后栅格化缩放，非整数倍缩放时整页模糊）。
+  // Use CSS zoom for scaling (reflows and renders at device resolution, staying sharp at any font size),
+  // not transform:scale (rasterizes after rendering and then scales, blurring the whole page at non-integer scale factors).
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -2182,29 +2182,29 @@ function escapeHtml(s) {
 }
 
 // =====================================================================
-// DSH 配套插件自动安装/管理
-// 架构原因：面板把 DSH Web GUI 内嵌在跨域 iframe 中，扩展（webview 是
-// iframe 的父容器）受安全隔离无法直接操作 DSH 页面内部的输入框。
-// 「拖文件/文件夹/选中代码段插入对话框」必须在 DSH 页面内部由插件接收，
-// 因此扩展自动在 DSH web profile 中补齐配套插件 dsh-drop-caret，
-// 用户只需安装本扩展，无需手动安装 DSH 插件。
+// Automatic installation/management of companion DSH plugins
+// Architectural reason: the panel embeds the DSH Web GUI in a cross-origin iframe; the extension (the webview is
+// the iframe's parent container) is isolated by security and cannot directly manipulate inputs inside the DSH page.
+// "Drag files/folders/selected code snippets into the dialog" must be received by a plugin inside the DSH page,
+// so the extension automatically adds the companion plugin dsh-drop-caret to the DSH web profile;
+// users only need to install this extension and do not have to install DSH plugins manually.
 // =====================================================================
 const DSH_PLUGIN_NAME = 'dsh-drop-caret';
 const DSH_PLUGIN_MIN = '0.2.3';
 const NPMJS_REGISTRY = 'https://registry.npmjs.org/';
-// 内置分发的兼容插件（源码在 dsh-plugins/ 目录，随扩展文件直接写入 DSH web profile，
-// 不经 npm）：① macOS 上 DSH 页面被跨源 iframe 内嵌时 ⌘C/⌘V/⌘X 失效；
-// ② 跨平台：面板内 navigator.clipboard.writeText 被 Electron 权限处理器拒绝，
-// 复制按钮静默失效——插件把写操作经宿主 vscode.env.clipboard.writeText 中继。
+// Bundled compatibility plugin (source in the dsh-plugins/ directory, written directly into the DSH web profile along with the extension files,
+// without npm): 1) on macOS, when the DSH page is embedded in a cross-origin iframe, ⌘C/⌘V/⌘X stop working;
+// 2) cross-platform: in the panel, navigator.clipboard.writeText is denied by Electron's permission handler,
+// so the copy button silently fails — the plugin relays writes through the host's vscode.env.clipboard.writeText.
 const CLIPBOARD_PLUGIN_NAME = 'dsh-webview-clipboard';
-// 内置分发的工作区文件链接插件（源码在 dsh-plugins/ 目录，随扩展文件直接写入
-// DSH web profile，不经 npm）：点对话里的工作区文件/文件夹链接时，改为在本窗口的
-// VS Code 资源管理器中定位并打开。
+// Bundled workspace file link plugin (source in the dsh-plugins/ directory, written directly into
+// the DSH web profile without npm): clicking a workspace file/folder link in the conversation instead locates and opens it in this window's
+// VS Code Explorer.
 const FILE_LINK_PLUGIN_NAME = 'dsh-vscode-file-links';
-// 内置分发的外链/登录链接插件（源码在 dsh-plugins/ 目录，随扩展文件直接写入
-// DSH web profile，不经 npm）：DSH 页面被跨源 iframe 内嵌时 window.open 打不开
-// 浏览器窗口（DeepSeek 账号登录正是这条路径），由插件把链接交给宿主的
-// vscode.env.openExternal，在客户端（如 WSL/Remote 下的 Windows 本机）浏览器打开。
+// Bundled external/login link plugin (source in the dsh-plugins/ directory, written directly into
+// the DSH web profile without npm): when the DSH page is embedded in a cross-origin iframe, window.open cannot open
+// a browser window (DeepSeek account login uses exactly this path); the plugin hands the link to the host's
+// vscode.env.openExternal to open in the client's browser (such as the local Windows browser under WSL/Remote).
 const OPEN_EXTERNAL_PLUGIN_NAME = 'dsh-vscode-open-external';
 // Bundled active-editor context plugin (source in dsh-plugins/, written directly into
 // the DSH web profile without npm): on the first step of each turn its Host half reads
@@ -2218,17 +2218,17 @@ const SIDEBAR_VERSION_PLUGIN_NAME = '@local/dsh-sidebar-version';
 const SIDEBAR_VERSION_PLUGIN_DIR = 'dsh-sidebar-version';
 const CHAT_LIST_RIGHT_PLUGIN_NAME = '@local/dsh-chat-list-right';
 const CHAT_LIST_RIGHT_PLUGIN_DIR = 'dsh-chat-list-right';
-// 插件源码所在目录（打包进 .vsix，运行时按单一源头读取，避免模板字面量转义问题）。
+// Directory containing the plugin source (packaged into .vsix and read from a single source at runtime to avoid template-literal escaping issues).
 const BUNDLED_PLUGINS_DIR = 'dsh-plugins';
-// DSH 页面（iframe）与 webview 之间的握手 / 转发协议标识。
+// Handshake/forwarding protocol identifier between the DSH page (iframe) and the webview.
 const VSCODE_HOST_ID = 'dsh-vscode-host';
 const FILE_LINK_PLUGIN_SOURCE = 'dsh-vscode-file-links';
 const OPEN_EXTERNAL_PLUGIN_SOURCE = 'dsh-vscode-open-external';
 const CLIPBOARD_PLUGIN_SOURCE = 'dsh-webview-clipboard';
-// 文件链接点击行为：资源管理器定位 + 打开文件 / 仅定位 / 不接管（保持 DSH 行为）。
+// File link click behavior: reveal in Explorer + open file / reveal only / do not take over (keep DSH behavior).
 const FILE_LINK_ACTION_KEY = 'dshPanel.workspaceFileLinkAction';
 const FILE_LINK_ACTIONS = ['revealAndOpen', 'revealOnly', 'off'];
-// Copilot 桥接的「条目 ↔ DSH 在册模型」漂移自检是否已有结论（见 checkDshModelDrift）。
+// Whether the Copilot bridge's "entry ↔ registered DSH model" drift self-check has reached a conclusion (see checkDshModelDrift).
 let dshModelDriftChecked = false;
 
 function dshHomeDir() {
@@ -2239,7 +2239,7 @@ function dshWebProfileDir() {
   return path.join(dshHomeDir(), 'profiles', 'web');
 }
 
-/** 简单版本比较：a >= b 返回 >=0，a < b 返回 <0。 */
+/** Simple version comparison: returns >=0 for a >= b, and <0 for a < b. */
 function compareVersions(a, b) {
   const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
   const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
@@ -2264,10 +2264,10 @@ async function writeJsonFile(file, obj) {
 }
 
 /**
- * 幂等：确保 profile 的 package.json 声明该插件（dependencies + dsh.profile.bundles）。
- * @param {string|null} versionSpec 依赖版本范围；传 null 表示不写入 dependencies
- *   （用于随扩展内置分发、直接落盘的插件——npm 注册表上没有该包，写进
- *   dependencies 反而会让用户后续 pnpm / dsh plugin add 解析失败）。
+ * Idempotent: ensure the profile's package.json declares this plugin (dependencies + dsh.profile.bundles).
+ * @param {string|null} versionSpec Dependency version range; pass null to omit writing to dependencies
+ *   (for bundled plugins distributed with the extension and written directly to disk — this package is not on the npm registry, and adding it to
+ *   dependencies would instead make a user's subsequent pnpm / dsh plugin add resolution fail).
  */
 async function ensureProfileDeclaration(profileDir, plugin, versionSpec) {
   const pkgFile = path.join(profileDir, 'package.json');
@@ -2288,30 +2288,30 @@ async function ensureProfileDeclaration(profileDir, plugin, versionSpec) {
   if (changed) await writeJsonFile(pkgFile, pkg);
 }
 
-/** 读取已安装插件版本；未安装返回 null。 */
+/** Read the installed plugin version; return null if it is not installed. */
 async function installedPluginVersion(profileDir, plugin) {
   const pkg = await readJsonFile(path.join(profileDir, 'node_modules', plugin, 'package.json'));
   return pkg && pkg.version ? pkg.version : null;
 }
 
-/** 读取「插件包根目录」下的 package.json 版本（用于 vendor 副本）；不存在返回 null。 */
+/** Read the version from package.json in the "plugin package root directory" (used for the vendor copy); return null if it does not exist. */
 async function pluginVersionAt(dir) {
   const pkg = await readJsonFile(path.join(dir, 'package.json'));
   return pkg && pkg.version ? pkg.version : null;
 }
 
-/** 随扩展分发的内置插件在 profile 里的 vendored 副本目录名。 */
+/** Directory name of the vendored copy in the profile for a bundled plugin distributed with the extension. */
 const VENDORED_PLUGINS_DIR = 'vendor';
 
 /**
- * 内置插件在 profile package.json 里的依赖声明：`file:./vendor/<name>`。
+ * Dependency declaration for bundled plugins in the profile's package.json: `file:./vendor/<name>`.
  *
- * 为什么要写 dependencies（Issue #31）：扩展把插件直接写进 profile 的
- * node_modules，但 pnpm（`dsh plugin add/install` 的底层）会把不在 dependencies
- * 里的包当 extraneous 移到 node_modules/.ignored，dsh 启动时于是静默跳过这些
- * bundle——文件链接跳转、剪贴板中继、window.open 重定向全部悄悄失效。
- * 把插件同时写一份到 profile/vendor/ 并以 file: 依赖声明，pnpm 就会把它们当正常
- * 依赖保留并链接回 node_modules。
+ * Why write dependencies (Issue #31): the extension writes plugins directly into the profile's
+ * node_modules, but pnpm (the underlying package manager for `dsh plugin add/install`) treats packages not listed in dependencies
+ * as extraneous and moves them to node_modules/.ignored; at startup dsh then silently skips those
+ * bundles — file link navigation, clipboard relay, and window.open redirection all quietly stop working.
+ * By also writing a copy of the plugin to profile/vendor/ and declaring it as a file: dependency, pnpm treats them as regular
+ * dependencies, keeps them, and links them back into node_modules.
  * @param {string} name
  * @param {string} [vendorDirName] Directory name under vendor/ when it differs from
  *   the package name (for example a scoped @local package).
@@ -2322,11 +2322,11 @@ function vendoredPluginSpec(name, vendorDirName = name) {
 }
 
 /**
- * 幂等写入内置插件文件：同时写 vendor/<name>（pnpm 保留的稳定副本）与
- * node_modules/<name>（dsh 立即加载用；若已被 pnpm 链接到 vendor，写入等价）。
+ * Idempotently write bundled plugin files: write both vendor/<name> (the stable copy pnpm keeps) and
+ * node_modules/<name> (for dsh to load immediately; if already linked to vendor by pnpm, writing is equivalent).
  * @param {string} profileDir
  * @param {string} name Package name; together with vendorDirName it also forms the node_modules path.
- * @param {Record<string, string>} files 相对路径 → 内容
+ * @param {Record<string, string>} files Relative path → content
  * @param {string} [vendorDirName] Directory name under vendor/ (defaults to name).
  */
 async function writeBundledPlugin(profileDir, name, files, vendorDirName = name) {
@@ -2344,8 +2344,8 @@ async function writeBundledPlugin(profileDir, name, files, vendorDirName = name)
 }
 
 /**
- * 内置插件是否需要（重新）落盘：node_modules 缺失/版本不符（例如被 dsh plugin
- * 命令清理进了 .ignored），或 vendor 副本缺失/版本不符（v1.1.3 起才有的副本）。
+ * Whether a bundled plugin needs to be written to disk again: node_modules is missing or has a version mismatch (for example, it was cleaned into .ignored by the dsh plugin
+ * command), or the vendor copy is missing or has a version mismatch (vendor copies have only existed since v1.1.3).
  * @param {string} profileDir
  * @param {string} name
  * @param {string} version
@@ -2359,15 +2359,15 @@ async function bundledPluginNeedsInstall(profileDir, name, version, vendorDirNam
 }
 
 /**
- * 通用：确保随扩展分发的内置插件已落盘（vendor + node_modules）并声明为
- * `file:./vendor/<name>` 依赖。
+ * Generic helper: ensure a bundled plugin distributed with the extension is written to disk (vendor + node_modules) and declared as
+ * a `file:./vendor/<name>` dependency.
  * @param {string} profileDir
  * @param {string} name
- * @param {string} version 扩展内置版本
+ * @param {string} version Version bundled with the extension
  * @param {() => Record<string, string>} filesGetter
- * @param {string} label 报错时给人看的插件名
+ * @param {string} label Human-readable plugin name used in error messages
  * @param {string} [vendorDirName] Directory name under vendor/ (defaults to name).
- * @returns {Promise<boolean>} 本次是否发生新增/升级/修复（true 时需重启 dsh web 生效）
+ * @returns {Promise<boolean>} Whether any addition/upgrade/repair occurred this time (when true, dsh web must be restarted to take effect)
  */
 async function ensureBundledPlugin(profileDir, name, version, filesGetter, label, vendorDirName = name) {
   try {
@@ -2385,9 +2385,9 @@ async function ensureBundledPlugin(profileDir, name, version, filesGetter, label
   }
 }
 
-/** 用 npm pack 拉取插件并解压到 profile 的 node_modules（不依赖 pnpm）。 */
+/** Use npm pack to fetch the plugin and extract it into the profile's node_modules (does not depend on pnpm). */
 async function installPluginViaNpm(profileDir, plugin) {
-  // 安全面守卫：plugin 仅允许内置常量（npm pack/tar 的命令拼接不做通用转义）。
+  // Security-surface guard: plugin may only be a built-in constant (no general escaping is performed for npm pack/tar command concatenation).
   if (plugin !== DSH_PLUGIN_NAME) {
     throw new Error('installPluginViaNpm 仅支持内置插件 ' + DSH_PLUGIN_NAME);
   }
@@ -2418,18 +2418,18 @@ async function installPluginViaNpm(profileDir, plugin) {
   }
 }
 
-/** 尝试用官方 dsh plugin add 安装（依赖 dsh + pnpm；桌面版则用其自带 pnpm）；成功返回 true。 */
+/** Try installing with the official dsh plugin add (requires dsh + pnpm; the desktop app uses its bundled pnpm); return true on success. */
 function tryDshPluginAdd(plugin) {
-  // 安全面守卫：plugin 仅允许内置常量（win32 经 shell 拼接）。
+  // Security-surface guard: plugin may only be a built-in constant (concatenated through a shell on win32).
   if (plugin !== DSH_PLUGIN_NAME) {
     return Promise.resolve(false);
   }
   return new Promise((resolve) => {
-    // 用已解析的启动方式（PATH 上的 dsh / 官网桌面版内置 CLI / npx）：桌面版用户
-    // 没有全局 dsh，写死 'dsh.cmd' 会让配套插件永远装不上。
+    // Use the resolved invocation (dsh on PATH / official desktop app's bundled CLI / npx): desktop app users
+    // do not have a global dsh, so hardcoding 'dsh.cmd' would make companion plugins impossible to install.
     const inv = dshInvocation || { cmd: process.platform === 'win32' ? 'dsh.cmd' : 'dsh', prefix: [] };
     const env = Object.assign({}, process.env, {
-      // npm 全局 bin 前置，避开旧 corepack shim 干扰 pnpm
+      // Put the npm global bin directory first to avoid interference from an old corepack shim when running pnpm
       Path: path.join(os.homedir(), 'AppData', 'Roaming', 'npm') + path.delimiter + (process.env.Path || process.env.PATH || ''),
       npm_config_registry: NPMJS_REGISTRY
     });
@@ -2456,13 +2456,13 @@ function tryDshPluginAdd(plugin) {
 }
 
 /**
- * 递归读取随扩展分发的内置插件文件（相对路径 → 内容）。
- * 插件源码以真实文件形式放在 dsh-plugins/ 目录里（而非扩展内的模板字面量），
- * 避免正则反斜杠被模板转义折叠这类问题，也让插件可以单独语法检查。
+ * Recursively read bundled plugin files distributed with the extension (relative path → content).
+ * Plugin source lives as real files in the dsh-plugins/ directory (rather than template literals inside the extension),
+ * avoiding issues such as regex backslashes being folded by template escaping, and also letting plugins be syntax-checked separately.
  * Both layouts are supported: Host/Client entries under lib/, and packages whose
  * index.js/client.js, locales, icons and README live at the package root.
  * @param {string} name Plugin source directory under dsh-plugins/
- * @returns {Record<string, string>} 相对路径 → 文件内容
+ * @returns {Record<string, string>} Relative path → file content
  */
 function readBundledPluginFiles(name) {
   const base = path.join(__dirname, BUNDLED_PLUGINS_DIR, name);
@@ -2486,24 +2486,24 @@ function readBundledPluginFiles(name) {
 }
 
 /**
- * 内置剪贴板兼容插件 dsh-webview-clipboard 的文件清单（相对路径 → 内容）。
+ * File manifest for bundled clipboard compatibility plugin dsh-webview-clipboard (relative path → content).
  *
- * 职责（v0.3.0 起）：
- * 1. **跨平台剪贴板写中继**：面板内 DSH 页面（跨源 iframe）的
- *    navigator.clipboard.writeText 被 Electron 权限处理器拒绝（只对
- *    vscode-webview:// 来源放行 clipboard-*，见 microsoft/vscode#182642），而 DSH
- *    前端的复制工具在被拒时静默返回 false → 复制按钮毫无反应。插件在宿主握手后
- *    把 writeText 经 webview 中继交给扩展宿主的 vscode.env.clipboard.writeText
- *    写入（Remote-WSL / Remote-SSH 下即客户端剪贴板），结果沿原路返回。
- * 2. **macOS 快捷键修复**（v0.2.x 既有）：与 Electron 内嵌组合时 ⌘C/⌘V/⌘X 失效，
- *    改用 document.execCommand 显式执行。
- * @returns {Record<string, string>} 相对路径 → 文件内容
+ * Responsibilities (since v0.3.0):
+ * 1. **Cross-platform clipboard write relay**: for a DSH page inside the panel (cross-origin iframe),
+ *    navigator.clipboard.writeText is denied by Electron's permission handler (it only allows clipboard-* for
+ *    vscode-webview:// origins; see microsoft/vscode#182642), and DSH's
+ *    frontend copy utility silently returns false when denied → the copy button does nothing. After the host handshake, the plugin
+ *    relays writeText through the webview to the extension host's vscode.env.clipboard.writeText
+ *    (under Remote-WSL / Remote-SSH this is the client clipboard), and returns the result along the same path.
+ * 2. **macOS shortcut fix** (present since v0.2.x): ⌘C/⌘V/⌘X do not work when embedded with Electron;
+ *    use document.execCommand explicitly instead.
+ * @returns {Record<string, string>} Relative path → file content
  */
 function clipboardPluginFiles() {
   return readBundledPluginFiles(CLIPBOARD_PLUGIN_NAME);
 }
 
-/** 内置剪贴板兼容插件的版本（以插件自己的 package.json 为单一源头）。 */
+/** Version of the bundled clipboard compatibility plugin (single source of truth: the plugin's own package.json). */
 function clipboardPluginVersion() {
   try {
     return JSON.parse(clipboardPluginFiles()['package.json']).version || '0.0.0';
@@ -2513,10 +2513,10 @@ function clipboardPluginVersion() {
 }
 
 /**
- * 确保内置兼容插件 dsh-webview-clipboard 已落盘并声明（不经 npm）。
- * v1.1.3 起同时写 vendor/ 副本并声明 `file:` 依赖，避免被 `dsh plugin` 的 pnpm
- * 当成 extraneous 清理（Issue #31）。
- * @returns {Promise<boolean>} 本次是否发生新增/升级/修复（true 时需重启 dsh web 生效）。
+ * Ensure bundled compatibility plugin dsh-webview-clipboard is written to disk and declared (without npm).
+ * Since v1.1.3, also write a vendor/ copy and declare a `file:` dependency, so `dsh plugin`'s pnpm
+ * does not clean it up as extraneous (Issue #31).
+ * @returns {Promise<boolean>} Whether any addition/upgrade/repair occurred this time (when true, dsh web must be restarted to take effect).
  */
 async function ensureClipboardPlugin(profileDir) {
   return ensureBundledPlugin(
@@ -2529,16 +2529,16 @@ async function ensureClipboardPlugin(profileDir) {
 }
 
 /**
- * 内置工作区文件链接插件 dsh-vscode-file-links 的文件清单（相对路径 → 内容）。
- * 源码以真实文件形式放在扩展的 dsh-plugins/ 目录里（而非扩展内的模板字面量），
- * 避免正则反斜杠被模板转义折叠这类问题，也让插件可以单独语法检查。
- * @returns {Record<string, string>} 相对路径 → 文件内容
+ * File manifest for bundled workspace file link plugin dsh-vscode-file-links (relative path → content).
+ * Source lives as real files in the extension's dsh-plugins/ directory (rather than template literals inside the extension),
+ * avoiding issues such as regex backslashes being folded by template escaping, and also letting plugins be syntax-checked separately.
+ * @returns {Record<string, string>} Relative path → file content
  */
 function fileLinkPluginFiles() {
   return readBundledPluginFiles(FILE_LINK_PLUGIN_NAME);
 }
 
-/** 内置工作区文件链接插件的版本（以插件自己的 package.json 为单一源头）。 */
+/** Version of the bundled workspace file link plugin (single source of truth: the plugin's own package.json). */
 function fileLinkPluginVersion() {
   try {
     return JSON.parse(fileLinkPluginFiles()['package.json']).version || '0.0.0';
@@ -2548,9 +2548,9 @@ function fileLinkPluginVersion() {
 }
 
 /**
- * 确保内置插件 dsh-vscode-file-links 已落盘并声明（不经 npm）。
- * v1.1.3 起同时写 vendor/ 副本并声明 `file:` 依赖（Issue #31）。
- * @returns {Promise<boolean>} 本次是否发生新增/升级/修复（true 时需重启 dsh web 生效）。
+ * Ensure bundled plugin dsh-vscode-file-links is written to disk and declared (without npm).
+ * Since v1.1.3, also write a vendor/ copy and declare a `file:` dependency (Issue #31).
+ * @returns {Promise<boolean>} Whether any addition/upgrade/repair occurred this time (when true, dsh web must be restarted to take effect).
  */
 async function ensureFileLinkPlugin(profileDir) {
   return ensureBundledPlugin(
@@ -2563,14 +2563,14 @@ async function ensureFileLinkPlugin(profileDir) {
 }
 
 /**
- * 内置外链/登录链接插件 dsh-vscode-open-external 的文件清单（相对路径 → 内容）。
- * @returns {Record<string, string>} 相对路径 → 文件内容
+ * File manifest for bundled external/login link plugin dsh-vscode-open-external (relative path → content).
+ * @returns {Record<string, string>} Relative path → file content
  */
 function openExternalPluginFiles() {
   return readBundledPluginFiles(OPEN_EXTERNAL_PLUGIN_NAME);
 }
 
-/** 内置外链/登录链接插件的版本（以插件自己的 package.json 为单一源头）。 */
+/** Version of the bundled external/login link plugin (single source of truth: the plugin's own package.json). */
 function openExternalPluginVersion() {
   try {
     return JSON.parse(openExternalPluginFiles()['package.json']).version || '0.0.0';
@@ -2580,9 +2580,9 @@ function openExternalPluginVersion() {
 }
 
 /**
- * 确保内置插件 dsh-vscode-open-external 已落盘并声明（不经 npm）。
- * v1.1.3 起同时写 vendor/ 副本并声明 `file:` 依赖（Issue #31）。
- * @returns {Promise<boolean>} 本次是否发生新增/升级/修复（true 时需重启 dsh web 生效）。
+ * Ensure bundled plugin dsh-vscode-open-external is written to disk and declared (without npm).
+ * Since v1.1.3, also write a vendor/ copy and declare a `file:` dependency (Issue #31).
+ * @returns {Promise<boolean>} Whether any addition/upgrade/repair occurred this time (when true, dsh web must be restarted to take effect).
  */
 async function ensureOpenExternalPlugin(profileDir) {
   return ensureBundledPlugin(
@@ -2686,7 +2686,7 @@ async function ensureChatListRightPlugin(profileDir) {
 }
 
 /**
- * 工作区文件链接的点击行为配置。
+ * Configuration for workspace file link click behavior.
  * @returns {'revealAndOpen'|'revealOnly'|'off'}
  */
 function fileLinkAction() {
@@ -2695,8 +2695,8 @@ function fileLinkAction() {
 }
 
 /**
- * 确保 DSH web profile 已安装并声明 dsh-drop-caret 插件。
- * @returns {Promise<boolean>} 本次是否发生了新增/升级安装（true 时通常需重启 dsh web 生效）。
+ * Ensure the DSH web profile has the dsh-drop-caret plugin installed and declared.
+ * @returns {Promise<boolean>} Whether an addition/upgrade installation occurred this time (when true, dsh web usually must be restarted to take effect).
  */
 async function ensureDshPlugins() {
   const profileDir = dshWebProfileDir();
@@ -2705,9 +2705,9 @@ async function ensureDshPlugins() {
     await ensureProfileDeclaration(profileDir, DSH_PLUGIN_NAME, `^${DSH_PLUGIN_MIN}`);
     let changed = false;
     if (installed && compareVersions(installed, DSH_PLUGIN_MIN) >= 0) {
-      // dsh-drop-caret 已满足，无需安装
+      // dsh-drop-caret is already satisfied; no installation needed
     } else {
-      // 未安装或版本过低：先试官方 dsh plugin add，失败回退 npm pack。
+      // Not installed or version too old: first try the official dsh plugin add; on failure, fall back to npm pack.
       const viaCli = await tryDshPluginAdd(DSH_PLUGIN_NAME);
       if (!viaCli) {
         await installPluginViaNpm(profileDir, DSH_PLUGIN_NAME);
@@ -2715,25 +2715,25 @@ async function ensureDshPlugins() {
       await ensureProfileDeclaration(profileDir, DSH_PLUGIN_NAME, `^${DSH_PLUGIN_MIN}`);
       changed = true;
     }
-    // 内置剪贴板兼容插件（文件随扩展直接写入，不走 npm）。
-    // 仅在 macOS 的 VS Code webview 内嵌场景激活（DSH 页面本地判定），
-    // Windows/Linux 上为惰性文件；可经 dshPanel.installClipboardPlugin 关闭。
+    // Bundled clipboard compatibility plugin (files written directly with the extension, not via npm).
+    // Activated only in the VS Code webview embedding scenario on macOS (determined locally by the DSH page);
+    // on Windows/Linux it is an inert file; can be disabled via dshPanel.installClipboardPlugin.
     if (cfg().get('dshPanel.installClipboardPlugin', true)) {
       if (await ensureClipboardPlugin(profileDir)) {
         changed = true;
       }
     }
-    // 内置工作区文件链接插件（文件随扩展直接写入，不走 npm）：
-    // 让 DSH 对话里的工作区文件/文件夹链接改在 VS Code 资源管理器中定位并打开。
-    // 配置为 off（不接管）时不安装/不更新，插件不动 DSH 既有行为。
+    // Bundled workspace file link plugin (files written directly with the extension, not via npm):
+    // Makes workspace file/folder links in DSH conversations reveal and open in VS Code Explorer instead.
+    // When configured as off (do not take over), do not install/update it; the plugin leaves DSH's existing behavior untouched.
     if (fileLinkAction() !== 'off') {
       if (await ensureFileLinkPlugin(profileDir)) {
         changed = true;
       }
     }
-    // 内置外链/登录链接插件（文件随扩展直接写入，不走 npm）：
-    // 面板内 window.open（典型：DeepSeek 账号登录的授权页）改为在客户端系统浏览器打开。
-    // 可经 dshPanel.installOpenExternalPlugin 关闭。
+    // Bundled external/login link plugin (files written directly with the extension, not via npm):
+    // window.open in the panel (typically the authorization page for DeepSeek account login) opens in the client's system browser instead.
+    // Can be disabled via dshPanel.installOpenExternalPlugin.
     if (cfg().get('dshPanel.installOpenExternalPlugin', true)) {
       if (await ensureOpenExternalPlugin(profileDir)) {
         changed = true;
@@ -2769,7 +2769,7 @@ async function ensureDshPlugins() {
 }
 
 /**
- * 规范化链接里的路径文本：去成对引号与首尾空白、反斜杠统一为 `/`、去掉 `./` 前缀。
+ * Normalize path text from a link: strip matching quotes and leading/trailing whitespace, normalize backslashes to `/`, and remove a leading `./`.
  * @param {unknown} raw
  * @returns {string}
  */
@@ -2783,19 +2783,19 @@ function normalizeLinkPath(raw) {
   return s.replace(/^(?:\.\/)+/, '');
 }
 
-/** 是否绝对路径（POSIX /、Windows 盘符 `C:/`、UNC `//server/share`）。 */
+/** Whether it is an absolute path (POSIX /, Windows drive `C:/`, UNC `//server/share`). */
 function isAbsoluteLinkPath(p) {
   return p.startsWith('/') || /^[A-Za-z]:\//.test(p);
 }
 
-/** 路径比较用规范形式：统一分隔符、去尾斜杠，Windows/macOS 下大小写不敏感。 */
+/** Canonical form for path comparison: unify separators, remove trailing slashes, case-insensitive on Windows/macOS. */
 function normalizePathForCompare(p) {
   let s = path.normalize(String(p)).replace(/\\/g, '/');
   if (process.platform === 'win32' || process.platform === 'darwin') s = s.toLowerCase();
   return s.replace(/\/+$/, '');
 }
 
-/** abs 是否位于 folder（含 folder 自身）之内。 */
+/** Whether abs is inside folder (including folder itself). */
 function isInsideFolder(abs, folder) {
   const a = normalizePathForCompare(abs);
   const f = normalizePathForCompare(folder);
@@ -2803,35 +2803,35 @@ function isInsideFolder(abs, folder) {
   return a === f || a.startsWith(f + '/');
 }
 
-/** 由链接路径生成候选 Uri：绝对路径按原样；相对路径对每个工作区文件夹各拼一个。 */
+/** Build candidate Uris from a link path: absolute paths as-is; for a relative path, join it with each workspace folder. */
 function candidateLinkUris(p, folders) {
   const out = [];
   if (isAbsoluteLinkPath(p)) {
     try {
       out.push(vscode.Uri.file(p));
     } catch {
-      // 非法路径：无候选
+      // Invalid path: no candidates
     }
     return out;
   }
   const segments = p.split('/').filter((s) => s !== '');
   for (const folder of folders) {
     try {
-      // joinPath 会规范化 `.` / `..`，越出工作区的候选稍后被 isInsideFolder 拒掉。
+      // joinPath normalizes `.` / `..`; candidates escaping the workspace are rejected later by isInsideFolder.
       out.push(vscode.Uri.joinPath(folder.uri, ...segments));
     } catch {
-      // 非法路径：跳过该候选
+      // Invalid path: skip this candidate
     }
   }
   return out;
 }
 
 /**
- * 把链接里的路径解析为「当前 VS Code 工作区内真实存在的文件/文件夹」。
- * 解析顺序：原样 → 去掉尾部行号（`:12` / `#L12`）再试；相对路径对每个工作区文件夹
- * 各拼一个候选，绝对路径按原样；候选一律要求落在某个工作区文件夹内且 stat 成功。
- * 这是「前提：VS Code 打开的工作区里包含该文件/文件夹」的落点。
- * @param {unknown} raw 链接里的路径文本
+ * Resolve a path from a link to an existing file/folder in the current VS Code workspace.
+ * Resolution order: as-is → strip a trailing line number (`:12` / `#L12`) and try again; for a relative path, build a candidate
+ * for each workspace folder; absolute paths are used as-is; every candidate must fall inside a workspace folder and pass stat.
+ * This enforces the precondition "the file/folder is contained in the workspace opened in VS Code".
+ * @param {unknown} raw Path text from the link
  * @returns {Promise<{uri: any, kind: 'file'|'folder'} | null>}
  */
 async function resolveWorkspaceTarget(raw) {
@@ -2849,33 +2849,33 @@ async function resolveWorkspaceTarget(raw) {
         const stat = await vscode.workspace.fs.stat(uri);
         return { uri, kind: stat.type === vscode.FileType.Directory ? 'folder' : 'file' };
       } catch {
-        // 该候选不存在：试下一个
+        // This candidate does not exist: try the next one
       }
     }
   }
   return null;
 }
 
-/** 把处理结果回执给 webview（由 webview 转发回 DSH 页面里的插件）。 */
+/** Send the handling result receipt to the webview (which relays it back to the plugin in the DSH page). */
 function replyRevealResult(webview, token, ok) {
   if (!webview || typeof webview.postMessage !== 'function') return;
   try {
     webview.postMessage({ type: 'dsh-reveal-result', token: token, ok: ok === true });
   } catch {
-    // webview 已销毁：忽略
+    // Webview already disposed: ignore
   }
 }
 
-/** 单次中继的剪贴板文本上限（与 webview 中继、页面插件保持一致）。 */
+/** Maximum clipboard text length for a single relay (kept consistent with the webview relay and the page plugin). */
 const CLIPBOARD_TEXT_MAX = 4 * 1024 * 1024;
 
 /**
- * 把面板内复制操作中继到 VS Code 剪贴板，并回执给 webview。
- * 面板 iframe 的异步 Clipboard API 被 Electron 权限处理器拒绝，扩展宿主的
- * vscode.env.clipboard 不受该限制；Remote-WSL / Remote-SSH 下写入的正是客户端剪贴板。
+ * Relay a copy operation inside the panel to the VS Code clipboard and send a receipt to the webview.
+ * The async Clipboard API in the panel iframe is denied by Electron's permission handler, but the extension host's
+ * vscode.env.clipboard is not subject to that restriction; under Remote-WSL / Remote-SSH, this writes to the client clipboard itself.
  * @param {any} [webview]
- * @param {string} token 页面插件生成的请求标识
- * @param {string} text 待写入文本
+ * @param {string} token Request identifier generated by the page plugin
+ * @param {string} text Text to write
  */
 function replyClipboardResult(webview, token, text) {
   const safeToken = String(token || '').slice(0, 64);
@@ -2884,7 +2884,7 @@ function replyClipboardResult(webview, token, text) {
     try {
       webview.postMessage({ type: 'dsh-clipboard-result', token: safeToken, ok: ok === true });
     } catch {
-      // webview 已销毁：忽略
+      // Webview already disposed: ignore
     }
   };
   const value = typeof text === 'string' ? text : '';
@@ -2904,13 +2904,13 @@ function replyClipboardResult(webview, token, text) {
 }
 
 /**
- * 处理「DSH 对话里点击工作区文件/文件夹链接」：在当前窗口的 VS Code 资源管理器中
- * 定位并打开，再把结果回执给 webview。
+ * Handle a click on a workspace file/folder link inside a DSH conversation: reveal and open it in the current window's
+ * VS Code Explorer, then send the result receipt to the webview.
  *
- * 只有确认能打开（目标在当前工作区内且真实存在）才回执成功；否则回执失败，DSH 页面里
- * 的插件会回放原始点击，保持 DSH 自身行为（在 DSH 侧边栏打开）——不会出现点了没反应。
+ * Report success only when opening is confirmed possible (target is inside the current workspace and actually exists); otherwise report failure, and the plugin in the DSH page
+ * replays the original click, preserving DSH's own behavior (opening in the DSH sidebar) — so clicking never does nothing.
  * @param {{token?: unknown, path?: unknown}} msg
- * @param {any} webview 发起请求的 webview（侧边栏视图或编辑器标签页）
+ * @param {any} webview Webview that initiated the request (sidebar view or editor tab)
  */
 async function revealWorkspaceTarget(msg, webview) {
   const token = typeof msg.token === 'string' ? msg.token.slice(0, 64) : '';
@@ -2929,18 +2929,18 @@ async function revealWorkspaceTarget(msg, webview) {
   }
   await vscode.commands.executeCommand('revealInExplorer', target.uri);
   if (fileLinkAction() === 'revealAndOpen' && target.kind === 'file') {
-    // 用 vscode.open 交给 VS Code 自己挑编辑器（文本/图片/PDF 都能打开）。
+    // Use vscode.open to let VS Code choose the editor itself (opens text/images/PDFs).
     await vscode.commands.executeCommand('vscode.open', target.uri, { preview: false, preserveFocus: false });
   }
   replyRevealResult(webview, token, true);
 }
 
 /**
- * 处理 webview 消息：DSH 页面内点击外部链接用系统浏览器打开；点击工作区文件链接在
- * VS Code 资源管理器中定位并打开；写入剪贴板（面板内复制按钮的宿主中继）；发送选中
- * 内容回执提示。侧边栏面板与编辑器标签页共用。
+ * Handle webview messages: clicking an external link in the DSH page opens it in the system browser; clicking a workspace file link reveals and opens it in
+ * VS Code Explorer; writing to the clipboard (host relay for the panel's copy button); sending selected-content receipt notifications.
+ * Shared by the sidebar panel and the editor tab.
  * @param {any} msg
- * @param {any} [webview] 发起消息的 webview（用于回执；老调用点可省略）
+ * @param {any} [webview] Webview that sent the message (for receipts; older call sites may omit it)
  */
 function handleWebviewMessage(msg, webview) {
   if (msg && msg.type === 'dsh-open-link' && typeof msg.url === 'string') {
@@ -2949,10 +2949,10 @@ function handleWebviewMessage(msg, webview) {
       vscode.env.openExternal(vscode.Uri.parse(u));
     }
   } else if (msg && msg.type === 'dsh-clipboard-write' && typeof msg.token === 'string' && typeof msg.text === 'string') {
-    // 面板 iframe 的异步 Clipboard API 被 Electron 权限处理器拒绝（只对
-    // vscode-webview:// 来源放行 clipboard-*，见 microsoft/vscode#182642），
-    // 由页面内插件把 writeText 的文本中继到这里，用扩展 API 写入剪贴板
-    // （Remote-WSL / Remote-SSH 下写入的正是客户端剪贴板）。
+    // The async Clipboard API in the panel iframe is denied by Electron's permission handler (it only allows
+    // clipboard-* for vscode-webview:// origins; see microsoft/vscode#182642).
+    // The page plugin relays the writeText text here, where it is written to the clipboard via the extension API
+    // (under Remote-WSL / Remote-SSH, this writes to the client clipboard itself).
     replyClipboardResult(webview, msg.token, msg.text);
   } else if (msg && msg.type === 'dsh-reveal-path') {
     const token = typeof msg.token === 'string' ? msg.token.slice(0, 64) : '';
@@ -2969,9 +2969,9 @@ function handleWebviewMessage(msg, webview) {
 }
 
 /**
- * 标签页专用显示地址：本地场景把 host 在 127.0.0.1 与 localhost 之间互换，
- * 制造与侧边栏不同的 origin，避免两个 webview 同 origin 时 DSH 前端的插件加载互斥。
- * 仅当 host 为 127.0.0.1 或 localhost 时互换；其它地址（如远程转发域名）原样返回。
+ * Display address used only by tabs: in local scenarios, swap the host between 127.0.0.1 and localhost,
+ * producing an origin different from the sidebar's so the two webviews do not share an origin and trigger DSH frontend plugin-loading exclusion.
+ * Swap only when the host is 127.0.0.1 or localhost; other addresses (such as remote forwarded domains) are returned unchanged.
  * @param {string} displayUrl
  * @returns {string}
  */
@@ -2993,29 +2993,29 @@ function getTabDisplayUrl(displayUrl) {
 }
 
 /**
- * 准备面板内容 HTML：确保 dsh 已安装、配套插件在位、服务就绪，
- * 返回 iframe HTML 或错误。侧边栏视图与编辑器标签页共用。
- * @param {boolean} [isTab] 是否为标签页模式（标签页用不同 origin 以与侧边栏隔离）。
+ * Prepare panel content HTML: ensure dsh is installed, companion plugins are present, and the service is ready;
+ * return iframe HTML or an error. Shared by the sidebar view and editor tab.
+ * @param {boolean} [isTab] Whether in tab mode (tabs use a different origin to stay isolated from the sidebar).
  * @returns {Promise<{ok: true, html: string} | {ok: false, kind: 'not-installed'|'unreachable'|'unloadable'|'unauthorized', reason: string}>}
  */
 async function preparePanelHtml(isTab) {
-  // 先确保 dsh 已安装（远程场景即在服务器上检查/安装）。
+  // First ensure dsh is installed (in remote scenarios, check/install on the server).
   const installed = await ensureDshInstalled();
   if (!installed) {
     return {
       ok: false,
       kind: 'not-installed',
       reason: process.platform === 'win32'
-        ? '未检测到 DeepSeek Harness（npm 版 dsh 或官网 Windows 桌面版），且已取消安装。请安装后点击“刷新”。'
-        : '未检测到 DeepSeek Harness (dsh)，且已取消安装。请手动安装后点击“刷新”。'
+        ? 'DeepSeek Harness (either the npm-based `dsh` or the official Windows desktop version) was not detected, and the installation has been cancelled. Please install it and then click "Refresh."'
+        : 'DeepSeek Harness (dsh) was not detected, and the installation has been cancelled. Please install it manually and then click "Refresh".'
     };
   }
 
-  // 自动确保 DSH 侧配套插件（dsh-drop-caret + 三个内置兼容插件）在位。
-  // v1.1.3 起还会修复被 `dsh plugin` 命令清理进 node_modules/.ignored 的插件（Issue #31）。
+  // Automatically ensure the DSH-side companion plugins (dsh-drop-caret + three bundled compatibility plugins) are present.
+  // Since v1.1.3, also repairs plugins that the `dsh plugin` command cleaned into node_modules/.ignored (Issue #31).
   const pluginInstalled = await ensureDshPlugins();
   if (pluginInstalled && (await checkUrl(getUrl()))) {
-    // 服务已在运行但插件刚装上/被修复，需重启 dsh web 才加载。
+    // The service is already running but a plugin was just installed/repaired; dsh web must be restarted to load it.
     vscode.window.showInformationMessage('DSH companion plugins were installed, updated, or repaired (dsh-drop-caret / dsh-webview-clipboard / dsh-vscode-file-links / dsh-vscode-open-external / dsh-vscode-active-editor). These plugins may have been removed by a `dsh plugin` command (Issue #31). Click "Restart dsh web" at the top of the panel to apply them.');
   }
 
@@ -3031,10 +3031,10 @@ async function preparePanelHtml(isTab) {
     };
   }
 
-  // 服务就绪后，尽力把 VSCode 当前工作区注册进 DSH 工作区列表（不阻塞渲染）。
+  // Once the service is ready, best-effort register the current VS Code workspace in the DSH workspace list (without blocking rendering).
   registerWorkspace().catch(() => {});
-  // 解析最终展示地址：回环目标走受管认证代理（无感通过 dsh web 浏览器认证）；
-  // 真远程（Remote-SSH / Dev Containers）再把地址经 asExternalUri 转发到客户端。
+  // Resolve the final display address: for loopback targets, use the managed authentication proxy (passes dsh web browser authentication transparently);
+  // for true remote (Remote-SSH / Dev Containers), forward the address to the client via asExternalUri as well.
   const target = await resolvePanelTarget(isTab);
   if (target.forwardFailed) {
     return { ok: false, kind: 'unreachable', reason: target.reason };
@@ -3055,15 +3055,15 @@ async function preparePanelHtml(isTab) {
   try {
     return { ok: true, html: buildIframeHtml(target.displayUrl, getFontScale(), fileLinkAction()) };
   } catch (e) {
-    // 显示地址无法解析或协议不是 http/https 时，拒绝加载 iframe 并展示错误页。
+    // If the display address cannot be resolved or its protocol is not http/https, refuse to load the iframe and show an error page.
     return { ok: false, kind: 'unloadable', reason: e.message };
   }
 }
 
 async function render(view) {
-  // 标签页已接管 DSH 时，侧边栏不再重复加载（避免双 webview 插件加载互斥），显示占位。
+  // When a tab has already taken over DSH, the sidebar no longer loads it again (avoiding plugin-loading exclusion between two webviews) and shows a placeholder.
   if (activeTab) {
-    view.description = '在标签页中打开';
+    view.description = 'Open in a tab';
     view.webview.html = buildSuspendedHtml();
     return;
   }
@@ -3075,7 +3075,7 @@ async function render(view) {
   } catch {
     r = { ok: false, kind: 'unloadable', reason: '面板加载失败。请核对 DSH 地址及远程端口转发后刷新。' };
   }
-  // await 期间视图可能已被关闭；只有仍是当前活动视图时才继续渲染。
+  // The view may have been closed during await; continue rendering only if it is still the active view.
   if (activeView !== view || activeTab) return;
   if (!r.ok) {
     view.description = r.kind === 'not-installed' ? '未安装 dsh' : (r.kind === 'unloadable' ? '无法加载' : '未连接');
@@ -3086,9 +3086,9 @@ async function render(view) {
   view.webview.html = r.html;
 }
 
-// dsh 0.1.2-rc 起把 /api RPC 端点从「点号」改为「命名空间/方法」斜杠规范
-// （如 workspace.create → workspace/create）。这里维护新旧名字映射：
-// 先请求新端点，得到 404（老版本 dsh 无此路由）时自动回退旧点号端点。
+// Starting with dsh 0.1.2-rc, the /api RPC endpoints changed from dot notation to a "namespace/method" slash convention
+// (for example workspace.create → workspace/create). The old/new name mapping is maintained here:
+// Request the new endpoint first; if it returns 404 (route does not exist in older dsh), automatically fall back to the old dotted endpoint.
 const DSH_RPC_ENDPOINT_RENAME = {
   'workspace.create': 'workspace/create',
   'session.create': 'session/create',
@@ -3097,18 +3097,18 @@ const DSH_RPC_ENDPOINT_RENAME = {
   'session.page': 'session/page'
 };
 
-/** 响应是否为「路由不存在」（用于新旧端点回退判断）。 */
+/** Whether the response means "route does not exist" (used to decide old/new endpoint fallback). */
 function isRpcRouteMissing(resp) {
   return !!resp && (resp.__httpStatus === 404 || resp.raw === 'not found');
 }
 
 /**
- * 执行 DSH RPC（client-request 信封），成功返回 result.value，失败抛错。
- * 兼容两代 dsh：
- * - 新版（0.1.2-rc.x）：斜杠端点（如 workspace/create），payload 必须为
- *   「恰好一个普通对象字段」的命名参数包裹 { args: { request: <业务参数> } }；
- * - 老版本：点号端点（workspace.create），payload 即业务参数本体。
- * 先按新格式请求，路由不存在（404）时自动回退旧格式。
+ * Execute a DSH RPC (client-request envelope); return result.value on success and throw on failure.
+ * Compatible with two generations of dsh:
+ * - New (0.1.2-rc.x): slash endpoint (such as workspace/create), payload must be
+ *   a named-argument wrapper with "exactly one plain-object field": { args: { request: <business payload> } };
+ * - Old: dotted endpoint (workspace.create), payload is the business payload itself.
+ * Request in the new format first; when the route does not exist (404), automatically fall back to the old format.
  * @param {string} base
  * @param {string} method
  * @param {object} payload
@@ -3152,15 +3152,15 @@ async function dshRpc(base, method, payload, timeoutMs) {
 }
 
 /**
- * 拉取 DSH 会话历史（供流式回放轮询）。
- * 新版 dsh（0.1.2-rc.x）端点改名为 session/page，入参变为
- * { address: {kind:'session', sessionId}, throughSeq, maxMessages }，其中
- * throughSeq 不可超过会话当前游标（超出时网关以 "past cursor N" 或
- * "session history cut X exceeds N" 回带 N）。
- * 这里先用超大值探测游标，再按游标取尾部一页，并归一化为旧 { events: [...] }
- * 形态；老版本 dsh 回退 session.history（{sessionId}）。
+ * Fetch DSH conversation history (for streaming replay polling).
+ * New dsh (0.1.2-rc.x) renamed the endpoint to session/page and changed the parameters to
+ * { address: {kind:'session', sessionId}, throughSeq, maxMessages }, where
+ * throughSeq must not exceed the session's current cursor (when exceeded, the gateway returns N in "past cursor N" or
+ * "session history cut X exceeds N").
+ * Here we first probe the cursor with an oversized value, then fetch the last page up to the cursor, and normalize it to the old { events: [...] }
+ * shape; older dsh falls back to session.history ({sessionId}).
  * @param {string} base
- * @param {string} sid DSH 会话 id
+ * @param {string} sid DSH session id
  * @returns {Promise<{events: any[]}>}
  */
 async function fetchSessionHistory(base, sid) {
@@ -3170,31 +3170,31 @@ async function fetchSessionHistory(base, sid) {
     maxMessages
   });
   try {
-    // 1) 游标探测：空会话的最新游标为 -1；非空会话 throughSeq=0 总是合法，
-    //    但为了拿到“最新游标”，这里直接解析探测错误的 cursor 值更省一轮——
-    //    因此先用一个必然越界的大值试探，从错误里解析当前游标。
+    // 1) Cursor probe: an empty session's latest cursor is -1; for a non-empty session, throughSeq=0 is always valid,
+    //    but to get the "latest cursor," parsing the cursor value from the probe error here saves a round trip —
+    //    so first try an inevitably out-of-range large value and parse the current cursor from the error.
     let cursor = -1;
     try {
       await dshRpc(base, 'session.page', pagePayload(Number.MAX_SAFE_INTEGER, 1), 15000);
-      // 理论不可达（MAX_SAFE_INTEGER 必然越界）；可达时说明没有游标校验，直接按 0 取。
+      // Unreachable in theory (MAX_SAFE_INTEGER is always out of range); if reached, there is no cursor validation, so fetch directly with 0.
       cursor = 0;
     } catch (e) {
       const message = String((e && e.message) || '');
-      // 0.2.2-rc.4+ 使用 "session history cut X exceeds N"；N 才是最新游标。
+      // 0.2.2-rc.4+ uses "session history cut X exceeds N"; N is the latest cursor.
       const m = /past cursor (-?\d+)/.exec(message) || /session history cut -?\d+ exceeds (-?\d+)/.exec(message);
       if (!m) throw e;
       cursor = parseInt(m[1], 10);
       if (!Number.isFinite(cursor)) cursor = -1;
     }
     if (cursor < 0) {
-      return { events: [] }; // 空会话
+      return { events: [] }; // Empty session
     }
-    // 2) 按游标取尾部一页（从最新事件向前回溯 maxMessages 条）。
+    // 2) Fetch the last page up to the cursor (walk back maxMessages events from the newest event).
     const page = await dshRpc(base, 'session.page', pagePayload(cursor, 4000), 15000);
     const records = Array.isArray(page && page.records) ? page.records : [];
     return { events: records.map((x) => (x && x.event) ? x.event : x) };
   } catch (_) {
-    // 老版本 dsh：旧端点 + 旧入参。
+    // Older dsh: old endpoint + old parameters.
     const hist = await dshRpc(base, 'session.history', { sessionId: sid }, 15000);
     return hist;
   }
@@ -3202,13 +3202,13 @@ async function fetchSessionHistory(base, sid) {
 
 
 // =====================================================================
-// 磁盘直读：解析 VS Code 私有的 chatSessions/*.jsonl 会话文件
-// 优点：不动任何模型配置（无代理依赖），卸载扩展零残留
+// Direct disk read: parse VS Code's private chatSessions/*.jsonl session files
+// Advantages: does not touch any model configuration (no proxy dependency), and leaves no residue after uninstalling the extension
 // =====================================================================
 
 /**
- * 解析一个会话 .jsonl 文件，回放 kind:0/kind:2 补丁。
- * 轮次结构：{ ts, agent, model, user, assistant }
+ * Parse a session .jsonl file, replaying kind:0/kind:2 patches.
+ * Turn structure: { ts, agent, model, user, assistant }
  * @param {string} filePath
  * @returns {{ sessionId: string|null, turns: any[] }}
  */
@@ -3230,12 +3230,12 @@ function parseChatSessionText(text) {
       if (!Array.isArray(state.requests)) state.requests = [];
       if (j && j.kind === 2 && Array.isArray(j.k) && j.k[0] === 'requests') {
         if (j.k.length === 1 && Array.isArray(j.v)) {
-          // k:["requests"] → 追加新请求
+          // k:["requests"] → append a new request
           for (const r of j.v) {
             if (r && r.requestId) state.requests.push(r);
           }
         } else if (j.k.length === 3 && typeof j.k[1] === 'number' && j.k[2] === 'response' && Array.isArray(j.v)) {
-          // k:["requests",i,"response"] → 把回复补进第 i 个请求
+          // k:["requests",i,"response"] → merge the reply into request i
           const idx = j.k[1];
           if (state.requests[idx]) state.requests[idx].response = j.v;
         }
@@ -3268,7 +3268,7 @@ function parseChatSessionText(text) {
 }
 
 /**
- * 同步解析一个会话 .jsonl 文件（读盘 + 解析）。
+ * Synchronously parse a session .jsonl file (read from disk + parse).
  * @param {string} filePath
  * @returns {{sessionId: string|null, turns: any[]}}
  */
@@ -3282,8 +3282,8 @@ function parseChatSessionFile(filePath) {
 }
 
 /**
- * 异步 + 缓存的会话文件读取（mtime+size 不变则 10 秒内命中缓存）：
- * 并发聊天时避免每个请求重复全量读盘/解析，减少扩展宿主阻塞。
+ * Asynchronous, cached session-file reads (cache hit for 10 seconds while mtime+size are unchanged):
+ * avoids repeated full disk reads/parses for every request during concurrent chats, reducing extension-host blocking.
  * @param {string} file
  * @returns {Promise<{sessionId: string|null, turns: any[]}|null>}
  */
@@ -3307,13 +3307,13 @@ async function readChatSessionCached(file) {
 }
 
 /**
- * 枚举 VS Code 用户数据目录（跨平台 + 远程）：
+ * Enumerate VS Code user data directories (cross-platform + remote):
  * - Windows: %APPDATA%\Code\User
  * - macOS: ~/Library/Application Support/Code/User
- * - Linux 桌面: ~/.config/Code/User
- * - vscode-server（Remote-SSH / WSL / 容器）: ~/.vscode-server/data/User
- * - 旧版 vscode-remote: ~/.vscode-remote/data/User
- * 全部候选都会尝试，不存在的自动跳过（存在性由调用方检查）。
+ * - Linux desktop: ~/.config/Code/User
+ * - vscode-server (Remote-SSH / WSL / container): ~/.vscode-server/data/User
+ * - Legacy vscode-remote: ~/.vscode-remote/data/User
+ * All candidates are tried; missing ones are skipped automatically (existence is checked by the caller).
  * @returns {string[]}
  */
 function chatUserDataDirs() {
@@ -3329,8 +3329,8 @@ function chatUserDataDirs() {
 }
 
 /**
- * 从 workspace.json 的 folder 字段提取本地路径（file:/// 与 vscode-remote:// 均支持），
- * 用于判断某个 workspaceStorage 哈希目录是否属于当前工作区。
+ * Extract the local path from the folder field of workspace.json (both file:/// and vscode-remote:// are supported),
+ * used to determine whether a workspaceStorage hash directory belongs to the current workspace.
  * @param {string} folderUri
  * @returns {string|null}
  */
@@ -3347,9 +3347,9 @@ function folderPathFromWorkspaceJson(folderUri) {
 }
 
 /**
- * 枚举最近修改的会话文件（工作区窗口 + 空窗口），当前工作区优先、其余工作区兜底。
+ * Enumerate recently modified session files (workspace windows + empty windows), preferring the current workspace and falling back to other workspaces.
  * @param {number} [lookbackMinOverride]
- * @returns {{file: string, mtimeMs: number}[]} 按（当前工作区优先 →）修改时间倒序。
+ * @returns {{file: string, mtimeMs: number}[]} Sorted by (current workspace first →) modification time descending.
  */
 function listChatSessionFiles(lookbackMinOverride) {
   const out = [];
@@ -3362,7 +3362,7 @@ function listChatSessionFiles(lookbackMinOverride) {
       return process.platform === 'win32' ? n.toLowerCase() : n;
     } catch (_) { return String(localDir || ''); }
   })();
-  const roots = []; // { dir, pri } pri=1 当前工作区，0 其他
+  const roots = []; // { dir, pri } pri=1 current workspace, 0 other
   for (const u of chatUserDataDirs()) {
     const ws = path.join(u, 'workspaceStorage');
     try {
@@ -3376,11 +3376,11 @@ function listChatSessionFiles(lookbackMinOverride) {
             const n = process.platform === 'win32' ? fp.toLowerCase() : fp;
             if (n === normLocal || n.startsWith(normLocal + path.sep) || normLocal.startsWith(n + path.sep)) pri = 1;
           }
-        } catch (_) { /* workspace.json 缺失/异常则视为其他工作区 */ }
+        } catch (_) { /* If workspace.json is missing/invalid, treat it as another workspace */ }
         const p = path.join(ws, d, 'chatSessions');
         if (fs.existsSync(p)) roots.push({ dir: p, pri });
       }
-    } catch (_) { /* 不存在则跳过 */ }
+    } catch (_) { /* Skip if it does not exist */ }
     const empty = path.join(u, 'globalStorage', 'emptyWindowChatSessions');
     if (fs.existsSync(empty)) roots.push({ dir: empty, pri: 1 });
   }
@@ -3399,17 +3399,17 @@ function listChatSessionFiles(lookbackMinOverride) {
 }
 
 // =====================================================================
-// DSH 语言模型提供方（v0.7.0）：把 DSH 注册为 VS Code 聊天模型，
-// 模型选择器中出现「DSH (DeepSeek Harness)」——选中它，VS Code 会把
-// 组织好的完整对话直接交给扩展（含 VS Code 负责的 compact），
-// 过滤杂音后转发 DSH 执行，流式回写。卸载扩展零残留。
+// DSH language model provider (v0.7.0): register DSH as a VS Code chat model,
+// "DSH (DeepSeek Harness)" appears in the model picker — selecting it makes VS Code pass
+// the fully assembled conversation directly to the extension (including compaction handled by VS Code),
+// which filters out noise and forwards it to DSH for execution, streaming the result back. No residue after uninstalling the extension.
 // =====================================================================
 
 const DSH_MODEL_MAP_KEY = 'dsh.modelSessions';
 
 /**
- * 提取消息列表里第一个/最后一个/倒数第二个真实用户提问。
- * 注意：记忆块消息（【Copilot 记忆】开头）不是提问，跳过。
+ * Extract the first/last/second-to-last real user request from the message list.
+ * Note: memory-block messages (those starting with the bracketed "Copilot memory" marker) are not requests; skip them.
  */
 function firstLmQuestionText(messages) {
   for (const m of messages || []) {
@@ -3461,8 +3461,8 @@ function findLmUserIndex(messages, lastUserText) {
 }
 
 /**
- * 归一化聊天文件里记录的原始用户提问（去掉 <prompt>/<userRequest>/instructions 包裹），
- * 与 lmMessageText 对 VS Code 消息的清洗规则对齐。
+ * Normalize the raw user request stored in a chat file (strip <prompt>/<userRequest>/instructions wrappers),
+ * aligned with lmMessageText's sanitization rules for VS Code messages.
  * @param {string} u
  * @returns {string}
  */
@@ -3479,11 +3479,11 @@ function normalizeFileUserText(u) {
 }
 
 /**
- * 定位当前 Copilot 聊天的 sessionId（聊天文件名）。
- * 主路径（零竞态）：当前请求落盘有几秒延迟，但「上一轮提问」早已落盘——
- * 用「文件最后一条提问（归一化）== 当前转录里的上一个提问（prevPrompt）」认领聊天文件；
- * 多个候选（多聊天同开、镜像聊天）时取「最后提问时间戳最大」者 = 最近活跃的那个聊天。
- * 兜底：首轮（无 prevPrompt）或历史被编辑时，轮询等当前请求落盘（文本全等 + ts 新鲜）。
+ * Locate the current Copilot chat's sessionId (the chat file name).
+ * Main path (zero race): the current request takes a few seconds to reach disk, but the "previous turn's request" is already on disk —
+ * claim the chat file by matching "file's last request (normalized) == previous request in the current transcript (prevPrompt)";
+ * among multiple candidates (several chats open at once, mirrored chats), choose the one with the largest last-request timestamp = the most recently active chat.
+ * Fallback: on the first turn (no prevPrompt) or when history was edited, poll until the current request is written to disk (exact text match + fresh ts).
  * @param {string} currentPrompt
  * @param {any[]} messages
  * @returns {Promise<string|null>}
@@ -3494,11 +3494,11 @@ async function locateModelChatSessionId(currentPrompt, messages) {
   if (!q && !prevPrompt) return null;
   const FRESH_TURN_MS = 3 * 60 * 1000;
   const FRESH_EMPTY_MS = 60 * 1000;
-  // 单次扫描：宽回看（24h）+ 最近 12 文件（当前工作区优先 + mtime 倒序）。
-  // - hitPrev：文件最后一条提问（归一化）== 上一轮提问（无 ts 门控，老聊天恢复兼容）；
-  // - hitCur：文件最后一条提问 == 当前提问且 ts 新鲜（请求已落盘的快路径）；
-  // - 空聊天文件（只有 kind:0 元数据、无任何请求）：新建聊天在第一问期间就是这种状态
-  //   （实测请求在回答完成后才写入文件），记录最近 60 秒内最新的一个作为首轮候选。
+  // Single scan: wide lookback (24h) + the 12 most recent files (current workspace first + mtime descending).
+  // - hitPrev: file's last request (normalized) == previous turn's request (no ts gate, for compatibility with resuming old chats);
+  // - hitCur: file's last request == current request and ts is fresh (fast path when the request has reached disk);
+  // - empty chat file (only kind:0 metadata, no requests): a new chat is in this state while the first question is in progress
+  //   (in practice, the request is only written to the file after the answer completes); record the newest one within the last 60 seconds as the first-turn candidate.
   const scanOnce = async () => {
     const now = Date.now();
     let bestId = null;
@@ -3528,12 +3528,12 @@ async function locateModelChatSessionId(currentPrompt, messages) {
           bestId = p.sessionId;
         }
       }
-    } catch (_) { /* 定位失败回退哈希键 */ }
+    } catch (_) { /* Fall back to the hash key if locating fails */ }
     return { bestId, newestEmptyId };
   };
   if (prevPrompt) {
-    // 非首轮：上一轮必已落盘，通常一次命中；仍轻量重试两次覆盖「恢复很久没聊的聊天」
-    // （当前请求一落盘即可通过 hitCur 命中）。
+    // Not first turn: the previous turn must already be on disk, so usually one hit; still retry lightly twice to cover "resuming a chat idle for a long time"
+    // (as soon as the current request reaches disk, hitCur matches).
     for (let i = 0; i < 3; i++) {
       if (i > 0) await sleep(i === 1 ? 600 : 1500);
       const { bestId } = await scanOnce();
@@ -3541,15 +3541,15 @@ async function locateModelChatSessionId(currentPrompt, messages) {
     }
     return null;
   }
-  // 首轮：不轮询等落盘（实测请求在回答完成后才写入文件，等待只会白耗约 8 秒、
-  // 拖慢新聊天第一问并造成并发聊天「串行」观感）。先试 hitCur 快路径，
-  // 再取「最近 60 秒内新建的空聊天文件」= 当前新聊天（零等待）。
+  // First turn: do not poll waiting for the disk write (in practice the request is only written after the answer completes; waiting just wastes about 8 seconds
+  // and slows down the first question in a new chat while making concurrent chats feel "serialized"). Try the hitCur fast path first,
+  // then take "the newest empty chat file created within the last 60 seconds" = the current new chat (zero waiting).
   const { bestId, newestEmptyId } = await scanOnce();
   return bestId || newestEmptyId || null;
 }
 
 /**
- * 构造文本响应 part（优先用官方类，兼容旧版本回落普通对象）。
+ * Build a text response part (prefer the official class; fall back to a plain object for older versions).
  * @param {string} text
  * @returns {any}
  */
@@ -3558,18 +3558,18 @@ function makeTextPart(text) {
     if (vscode.LanguageModelTextPart) {
       return new vscode.LanguageModelTextPart(String(text));
     }
-  } catch (_) { /* 回落 */ }
+  } catch (_) { /* Fallback */ }
   return { type: 'text', value: String(text) };
 }
 
 /**
- * 单条消息 → 纯对话文本（过滤系统提示词/工具/环境等 harness 噪音）。
+ * Convert a single message to plain conversation text (filter out harness noise such as system prompts/tools/environment).
  * @param {any} m
  * @returns {string}
  */
 /**
- * 提取 Copilot 记忆注入块（userMemory/sessionMemory/repoMemory）的正文——
- * 这些是 Copilot 侧独有的有效记忆，只去掉 XML 包装与"空"提示，转纯文本保留。
+ * Extract the body of Copilot memory injection blocks (userMemory/sessionMemory/repoMemory) —
+ * these are useful memories unique to Copilot; strip only the XML wrappers and "empty" notices, and keep the rest as plain text.
  * @param {string} t
  * @returns {string}
  */
@@ -3579,21 +3579,21 @@ function extractMemoryBlocks(t) {
   let m;
   while ((m = re.exec(t))) {
     let inner = m[2].trim();
-    // 去掉 Copilot 的说明性引言（如 "The following are your persistent user memory notes..."），
-    // 只保留实际记忆正文（从第一个 markdown 标题开始）
+    // Remove Copilot's explanatory preamble (such as "The following are your persistent user memory notes..."),
+    // keeping only the actual memory body (starting at the first markdown heading)
     const lines = inner.split('\n');
     const headIdx = lines.findIndex((l) => /^\s*#{1,6}\s/.test(l));
     if (headIdx > 0) inner = lines.slice(headIdx).join('\n').trim();
     if (!inner) continue;
-    if (/is empty\.|no [^.]+ notes have been created/i.test(inner)) continue; // 跳过"空"提示
+    if (/is empty\.|no [^.]+ notes have been created/i.test(inner)) continue; // Skip "empty" notices
     parts.push(inner);
   }
   return parts.join('\n\n');
 }
 
 /**
- * 剥离 VS Code 注入的垃圾块前缀（context/reminderInstructions/environment 等），
- * 保留其后的真实内容（用户提问可能混在同一条消息的尾部）。
+ * Strip prefixes of junk blocks injected by VS Code (context/reminderInstructions/environment, etc.),
+ * keeping the real content after them (the user's request may be mixed into the tail of the same message).
  * @param {string} t
  * @returns {string}
  */
@@ -3606,7 +3606,7 @@ function stripJunkPrefix(t) {
   }
   if (idx > 0) {
     const rest = t.slice(idx).trim();
-    // 尾注本身就是 VS Code 元信息（如 "This is the state of the context..."）→ 丢弃
+    // The trailing note itself is VS Code metadata (such as "This is the state of the context...") → discard it
     if (/^This is the state of the context/i.test(rest)) return '';
     if (rest) return rest;
   }
@@ -3614,23 +3614,23 @@ function stripJunkPrefix(t) {
 }
 
 /**
- * 解析一条「附件消息」（VS Code 把拖进聊天框的文件作为独立的 user 消息投递，
- * 整条消息形如 <attachment id="...">…文件内容…</attachment>）并提取文件路径。
- * 路径来源（按优先级）：
- *  1) 正文 filepath 注释（三种实测变体：<!-- filepath: p --> / // filepath: p / # filepath: p）；
- *  2) 开标签 filePath/path/uri 属性（file:// URI 归一化为本地路径）；
- *  3) id 属性（"file:NAME" 或 "NAME"，仅文件名——拼接当前工作区路径，找不到就原样传）。
- * 注意不能用「<attachment …>…</attachment>」内部配对正则剥离：文件内容里可能有
- * 字面 <attachment> 文本（比如拖进本扩展的源码），配对会被内容里的字面量击穿。
- * @param {string} t 整条消息文本
+ * Parse an "attachment message" (VS Code delivers files dragged into the chat box as separate user messages,
+ * with the whole message shaped like <attachment id="...">…file content…</attachment>) and extract the file path.
+ * Path sources (in priority order):
+ *  1) filepath comment in the body (three observed variants: <!-- filepath: p --> / // filepath: p / # filepath: p);
+ *  2) filePath/path/uri attribute on the opening tag (file:// URI normalized to a local path);
+ *  3) id attribute ("file:NAME" or "NAME", filename only — joined with the current workspace path; if not found, passed through as-is).
+ * Note: do not use a pairing regex to strip "<attachment …>…</attachment>": file content may contain
+ * literal <attachment> text (for example, when dragging in this extension's source), which would break pairing.
+ * @param {string} t Entire message text
  * @returns {string[]}
  */
 function stripAndExtractAttachments(t) {
   const s = String(t || '');
   const paths = [];
   const push = (p) => { if (p && !paths.includes(p)) paths.push(p); };
-  // 路径提取：优先开标签 filePath 属性（实测主格式 <attachment id=... filePath="...">），
-  // 其次正文 filepath 注释（<!-- --> / // / # 变体），最后 id 属性兜底（拼工作区）。
+  // Path extraction: prefer the opening tag's filePath attribute (main observed format: <attachment id=... filePath="...">),
+  // then the filepath comment in the body (<!-- --> / // / # variants), and finally the id attribute as a fallback (joined with the workspace).
   const attrRe = /<attachment\b[^>]*\bfilePath\s*=\s*"([^"]+)"/gi;
   let m;
   while ((m = attrRe.exec(s))) push(m[1].trim());
@@ -3639,7 +3639,7 @@ function stripAndExtractAttachments(t) {
     while ((m = attrRe2.exec(s))) {
       let p = m[1].trim();
       if (/^file:\/\//i.test(p)) {
-        try { p = decodeURIComponent(new URL(p).pathname); } catch (_) { /* 保持原样 */ }
+        try { p = decodeURIComponent(new URL(p).pathname); } catch (_) { /* Keep as-is */ }
         if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(p)) p = p.slice(1);
       }
       push(p);
@@ -3661,10 +3661,10 @@ function stripAndExtractAttachments(t) {
       push(name);
     }
   }
-  // 容器剥离：优先 <attachments>…</attachments>（复数包裹是 VS Code 专用，
-  // 文件内容里几乎不可能出现 </attachments>，可安全取最后一个）；
-  // 回退 <attachment>…</attachment>（首个开标签到最后一个闭标签，内容里的
-  // 字面 <attachment> 文本位于中间，不影响首尾定位）。
+  // Container stripping: prefer <attachments>…</attachments> (the plural wrapper is VS Code-specific,
+  // and the file content is very unlikely to contain </attachments>, so taking the last one is safe);
+  // fall back to <attachment>…</attachment> (from the first opening tag to the last closing tag; literal
+  // <attachment> text inside the content is in between and does not affect locating the start and end).
   let cleaned = s;
   const a1 = s.search(/<attachments\b/i);
   const z1 = s.lastIndexOf('</attachments>');
@@ -3681,8 +3681,8 @@ function stripAndExtractAttachments(t) {
 }
 
 /**
- * 身份键清洗：把「用户：提问」末尾的【文件引用】段截掉，
- * 让 lastLmUserText/prevLmUserText/findLmUserIndex 等身份判定只比对真实提问文本。
+ * Identity-key sanitization: strip the trailing [file references] section from "User: question",
+ * so identity checks such as lastLmUserText/prevLmUserText/findLmUserIndex compare only the actual question text.
  * @param {string} t
  * @returns {string}
  */
@@ -3695,7 +3695,7 @@ function lmMessageText(m) {
   const role = m && m.role;
   const isUser = role === 'user' || role === 1 || role === 'User';
   const isAssistant = role === 'assistant' || role === 2 || role === 'Assistant';
-  if (!isUser && !isAssistant) return ''; // system(role=3)/tool 等一律忽略（DSH 有自己的 harness）
+  if (!isUser && !isAssistant) return ''; // Ignore system(role=3)/tool and the like entirely (DSH has its own harness)
   let text = '';
   if (typeof m.content === 'string') {
     text = m.content;
@@ -3714,21 +3714,21 @@ function lmMessageText(m) {
   }
   if (!text.trim()) return '';
   if (isUser) {
-    // 环境/工作区快照消息：整条丢弃（DSH 有实时文件访问，静态快照无用；尾注也是 VS Code 元信息）
+    // Environment/workspace snapshot message: discard the whole message (DSH has live file access, so static snapshots are useless; the trailing note is also VS Code metadata)
     if (/^\s*<(environment_info|workspace_info)>/.test(text)) return '';
-    // 文件引用处理：VS Code 把拖进聊天框的文件以 <attachments>/<attachment> 容器包裹在
-    // user 消息里（独立消息或与 <userRequest> 提问同消息两种形态均有）。统一先剥离
-    // 附件容器、提取 filePath 路径，再对剩余文本走提问解析——只透传路径不传内容。
+    // Handling file references: VS Code wraps files dragged into the chat box in <attachments>/<attachment> containers inside
+    // a user message (both forms occur: a standalone message, or the same message as the <userRequest> question). Uniformly first strip
+    // the attachment container, extract filePath paths, then run question parsing on the remaining text — pass only paths, never file contents.
     const noInstr0 = text.replace(/<instructions>[\s\S]*?<\/instructions>/gi, '').trim();
     const { cleaned: noAttach, paths: attachPaths } = stripAndExtractAttachments(noInstr0);
     const attachSuffix = attachPaths.length ? ('\n\n【文件引用】\n' + attachPaths.map((p) => '- ' + p).join('\n')) : '';
     if (!noAttach) {
-      // 整条消息只有附件：输出引用块（不带「用户：」前缀，身份键会自动跳过，
-      // 引用块与其后真正的问题消息一起序列化发给 DSH）
+      // The whole message is only attachments: output a reference block (without a "User:" prefix; the identity key skips it automatically,
+      // and the reference block is serialized with the actual question message that follows and sent to DSH)
       return attachPaths.length ? ('【文件引用】\n' + attachPaths.map((p) => '- ' + p).join('\n')) : '';
     }
-    text = noAttach; // 后续解析都基于剥离附件后的文本，文件内容绝不透传
-    // 保留 Copilot 独有记忆（userMemory/sessionMemory/repoMemory 的正文，去掉 XML 包装）
+    text = noAttach; // All subsequent parsing works on text after attachment stripping; file contents are never passed through
+    // Keep Copilot-specific memory (the body of userMemory/sessionMemory/repoMemory, with XML wrappers removed)
     const memText = extractMemoryBlocks(text);
     if (memText) {
       const rest = text.replace(/<(userMemory|sessionMemory|repoMemory)>\s*[\s\S]*?\s*<\/\1>/g, '').trim();
@@ -3738,19 +3738,19 @@ function lmMessageText(m) {
       }
       return '【Copilot 记忆】\n' + memText + attachSuffix;
     }
-    // 优先提取 <userRequest> / <prompt> 内的真实提问（VS Code 会把提问包在 <prompt> 里，
-    // 前面是 instructions/AGENTS.md 等上下文——只保留提问本身，避免污染会话与身份键）
+    // Prefer extracting the real question inside <userRequest> / <prompt> (VS Code wraps the question in <prompt>,
+    // preceded by context such as instructions/AGENTS.md — keep only the question itself to avoid polluting the conversation and identity key)
     const inner = extractUserRequest(text);
     if (inner !== null) return '用户：' + inner + attachSuffix;
-    // 剥掉 Copilot instructions 前置说明与 <instructions> 块后，若还有真实内容则继续
+    // After stripping the Copilot instructions preamble and <instructions> blocks, continue if real content remains
     const cleaned = stripCopilotContext(text);
     if (cleaned !== text) {
-      if (!cleaned) return ''; // 纯 instructions/上下文 → 丢弃
+      if (!cleaned) return ''; // Pure instructions/context → discard
       text = cleaned;
       const inner2 = extractUserRequest(text);
       if (inner2 !== null) return '用户：' + inner2 + attachSuffix;
     }
-    // 垃圾块开头：剥离前缀保留尾部真实内容，而不是整条丢弃
+    // Junk block prefix: strip the prefix and keep the real tail content instead of discarding the whole message
     if (isJunkUserText(text)) {
       const stripped = stripJunkPrefix(text);
       if (stripped) return '用户：' + stripped + attachSuffix;
@@ -3758,10 +3758,10 @@ function lmMessageText(m) {
     }
     return '用户：' + text + attachSuffix;
   }
-  // 助手消息：剥掉我们上一轮发出的「⏳ 已提交给 DeepSeek Harness…」占位前缀，
-  // 避免它作为对话上下文回传给 DSH（保留其后真正的回答内容）
+  // Assistant message: strip the "⏳ Submitted to DeepSeek Harness…" placeholder prefix we sent last turn,
+  // to avoid passing it back to DSH as conversation context (keep the actual answer content after it)
   {
-    // 新回答使用不可见标记；旧会话里可能还留着历史版本的可见 ⏳ 前缀，一并清理。
+    // New answers use an invisible marker; old sessions may still contain the visible ⏳ prefix from earlier versions, so clean that up too.
     text = text.split(DSH_ANSWER_MARKER).join('');
     const marker = LEGACY_DSH_ANSWER_MARKER;
     const mi = text.indexOf(marker);
@@ -3774,8 +3774,8 @@ function lmMessageText(m) {
       }
     }
   }
-  // 助手消息里的 VS Code 注入块（<system-reminder> 等）：剥离前缀只留回答正文，
-  // 避免 system 提示词作为「已答内容」重复回传给 DSH
+  // VS Code-injected blocks inside assistant messages (such as <system-reminder>): strip the prefix and keep only the answer body,
+  // to avoid passing system prompts back to DSH as "already answered content"
   {
     const sm = text.match(/<system-reminder>[\s\S]*?<\/system-reminder>\s*/i);
     if (sm) text = text.replace(sm[0], '');
@@ -3785,16 +3785,16 @@ function lmMessageText(m) {
 }
 
 /**
- * DSH 答案在 VS Code 转录里的产地标记。
- * 使用不可见 Unicode 序列，避免把「⏳ 已提交给 DeepSeek Harness…」这类提示词留在
- * 用户看到的回答开头；同时仍能让桥接识别哪些助手消息由 DSH 产出，做增量上下文边界。
- * 旧版本留下的可见前缀由 LEGACY_DSH_ANSWER_MARKER 兼容清理。
+ * Provenance marker for DSH answers in the VS Code transcript.
+ * Uses an invisible Unicode sequence so prompts such as "⏳ Submitted to DeepSeek Harness…" do not remain
+ * at the start of the answer the user sees; it still lets the bridge identify which assistant messages were produced by DSH and set incremental-context boundaries.
+ * Visible prefixes left by older versions are cleaned up for compatibility by LEGACY_DSH_ANSWER_MARKER.
  */
 const DSH_ANSWER_MARKER = '\u200B\u2063\u200B';
 const LEGACY_DSH_ANSWER_MARKER = '⏳ 已提交给 DeepSeek Harness';
 
 /**
- * 提取单条消息的原始文本（不做任何清洗），用于产地标记检测。
+ * Extract the raw text of a single message (without any sanitization), used for provenance-marker detection.
  * @param {any} m
  * @returns {string}
  */
@@ -3819,7 +3819,7 @@ function lmRawText(m) {
   return text;
 }
 
-// DSH 会话 prompt 接受的图片媒体类型（见 dsh-attachment 的 ImageMediaType）。
+// Image media types accepted by DSH session prompts (see dsh-attachment's ImageMediaType).
 const DSH_IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const DSH_IMAGE_MAX_BASE64_BYTES = 24 * 1024 * 1024;
 
@@ -3831,19 +3831,19 @@ function isLmImagePart(p) {
 
 function lmImageDataToBase64(data) {
   try {
-    if (typeof data === 'string') return data; // 透传已经是 base64 的实现
+    if (typeof data === 'string') return data; // Pass through implementations that are already base64
     if (Buffer.isBuffer(data)) return data.toString('base64');
     if (data instanceof Uint8Array) return Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64');
     if (data instanceof ArrayBuffer) return Buffer.from(data).toString('base64');
     if (Array.isArray(data)) return Buffer.from(data).toString('base64');
-  } catch (_) { /* 非法二进制数据按无图片处理 */ }
+  } catch (_) { /* Treat invalid binary data as no image */ }
   return '';
 }
 
 /**
- * 从单条 Copilot 模型消息中提取可转发给 DSH 的图片。
- * VS Code 模型协议的图片是 LanguageModelDataPart（mimeType + Uint8Array data）；
- * 这里同时兼容普通对象形态，便于测试和不同 VS Code 版本。
+ * Extract images that can be forwarded to DSH from a single Copilot model message.
+ * Images in the VS Code model protocol are LanguageModelDataPart (mimeType + Uint8Array data);
+ * this also accepts plain-object forms for tests and different VS Code versions.
  * @param {any} m
  * @returns {{mediaType:string, base64:string, name?:string}[]}
  */
@@ -3867,8 +3867,8 @@ function lmImagesFromMessage(m) {
 }
 
 /**
- * 收集「当前这一轮」用户消息里的图片（从末尾回溯到上一条 assistant 为止）。
- * 之前轮次的图片已经在 DSH 会话中，无需重复提交；这也给去重签名提供图片内容哈希。
+ * Collect images from the user messages in the "current turn" (scan back from the end until the previous assistant message).
+ * Images from earlier turns are already in the DSH session and need not be resubmitted; this also provides image content hashes for the deduplication signature.
  * @param {any[]} messages
  * @returns {{mediaType:string, base64:string, name?:string}[]}
  */
@@ -3920,7 +3920,7 @@ function isMissingDshSessionError(e) {
 }
 
 /**
- * 判断一条消息是否为 DSH 自己产出的回答（带 ⏳ 产地标记的 assistant 消息）。
+ * Determine whether a message is an answer produced by DSH itself (an assistant message carrying the ⏳ provenance marker).
  * @param {any} m
  * @returns {boolean}
  */
@@ -3933,19 +3933,19 @@ function isDshProducedAnswer(m) {
 }
 
 /**
- * 找到 messages 里最后一条「DSH 已知」消息的下标（边界）。
- * - 主信号：最后一条带 ⏳ 产地标记的 assistant（DSH 自己流式产出的答案），最可靠；
- * - 辅信号（无标记时兜底）：lastUserText 对应的用户提问，紧邻其后的 assistant 即 DSH 同轮答案；
- * 找不到返回 -1。
- * 边界之后 = 切走期间其他模型的问答（外来段）+ 当前提问，是 DSH 唯一需要接收的增量。
+ * Find the index (boundary) of the last message in messages that is "already known to DSH".
+ * - Primary signal: the last assistant message carrying the ⏳ provenance marker (the answer DSH itself streamed), the most reliable signal;
+ * - Secondary signal (fallback when there is no marker): the user request corresponding to lastUserText; the assistant message immediately after it is DSH's answer from the same turn;
+ * return -1 if neither is found.
+ * Everything after the boundary = Q&A with other models while switched away (the foreign segment) + the current request; this is the only increment DSH needs to receive.
  */
 function findDshKnownBoundary(messages, lastUserText) {
   for (let i = (messages || []).length - 1; i >= 0; i--) {
     if (isDshProducedAnswer(messages[i])) return i;
   }
-  // 辅信号（无 ⏳ 标记时兜底）：从末尾扫描所有与 lastUserText 同文本的提问，
-  // 取第一个「其后紧跟 assistant」的——支持用户重复提问同一文本的场景
-  //（最后一次提问尚无答案，会被跳过，取上一组问答的答案为边界）。
+  // Secondary signal (fallback when there is no ⏳ marker): scan from the end for every question whose text equals lastUserText,
+  // taking the first one "immediately followed by an assistant message" — supports the case where the user asks the same text repeatedly
+  // (the last occurrence has no answer yet and is skipped; the answer from the previous Q&A pair is used as the boundary).
   if (lastUserText) {
     for (let i = (messages || []).length - 1; i >= 0; i--) {
       const m = messages[i];
@@ -3959,7 +3959,7 @@ function findDshKnownBoundary(messages, lastUserText) {
         const isUser = r2 === 'user' || r2 === 1 || r2 === 'User';
         const isAssistant = r2 === 'assistant' || r2 === 2 || r2 === 'Assistant';
         if (isAssistant) return j;
-        if (isUser) break; // 答案被编辑/丢失 → 该组问答不完整，继续找更早的同文本提问
+        if (isUser) break; // Answer was edited/lost → that Q&A pair is incomplete; keep looking for an earlier question with the same text
       }
     }
   }
@@ -3967,9 +3967,9 @@ function findDshKnownBoundary(messages, lastUserText) {
 }
 
 /**
- * 把 VS Code 交给模型的消息列表序列化为纯对话文本。
+ * Serialize the message list VS Code passes to the model as plain conversation text.
  * @param {any[]} messages
- * @param {{markForeignAssistant?: boolean}} [opts] markForeignAssistant=true 时给外来 assistant 打产地标签
+ * @param {{markForeignAssistant?: boolean}} [opts] When markForeignAssistant=true, tag foreign assistant messages with a provenance marker
  * @returns {string}
  */
 function serializeLmMessages(messages, opts) {
@@ -3980,7 +3980,7 @@ function serializeLmMessages(messages, opts) {
     const s = lmMessageText(m);
     if (!s) continue;
     if (s.startsWith('【文件引用】')) {
-      // 引用块消息：跨消息去重——VS Code 会把同一文件以 active file 与附件各传一次
+      // Reference-block messages: deduplicate across messages — VS Code sends the same file once as the active file and again as an attachment
       if (emittedBlocks.has(s)) continue;
       emittedBlocks.add(s);
       out.push(s);
@@ -3996,9 +3996,9 @@ function serializeLmMessages(messages, opts) {
 }
 
 /**
- * 给 DSH 的 prompt 文本：普通续聊只发干净的当前提问，不把「用户：」前缀塞进 DSH 会话；
- * 只有当增量/新会话需要带上历史或其他模型的回答时，才用一次明确的「历史上下文」包起来。
- * 这样 Copilot（上下文通道）与 DSH（会话展示）两边看到的问答都更干净。
+ * Prompt text for DSH: for ordinary follow-up turns, send only the clean current request and do not stuff a "User:" prefix into the DSH session;
+ * only when the increment/new session needs history or another model's answers, wrap it in an explicit "history context" block once.
+ * This way the Q&A seen by both Copilot (context channel) and DSH (session display) is cleaner.
  * @param {any[]} messages
  * @param {{markForeignAssistant?: boolean}} [opts]
  * @returns {string}
@@ -4016,9 +4016,9 @@ function buildDshTaskText(messages, opts) {
   if (blocks.length === 0) return '';
   let current = null;
   if (blocks[blocks.length - 1].role === 'user') current = blocks.pop();
-  // 常见续聊：只有当前用户问题 → 原样发送，去掉所有桥接标签。
+  // Common follow-up turn: only the current user question → send as-is, removing all bridge labels.
   if (blocks.length === 0 && current) return current.text;
-  // 只有文件引用/记忆等上下文块、没有历史助手回答：直接拼接，不额外包一层标题。
+  // Only context blocks such as file references/memory, with no historical assistant answers: concatenate directly, without an extra wrapper heading.
   if (!blocks.some((b) => b.role === 'assistant')) {
     const plain = blocks.map((b) => b.text);
     if (current) plain.push(current.text);
@@ -4044,8 +4044,8 @@ function buildDshTaskText(messages, opts) {
 }
 
 /**
- * 识别 VS Code 的 UI 辅助合成请求（进度文案/标题生成等），返回 { kind, count, scenario, titleSeed } 或 null。
- * 这些请求不是用户提问，不应转发给 DSH。
+ * Recognize VS Code's synthetic UI helper requests (progress text/title generation, etc.), returning { kind, count, scenario, titleSeed } or null.
+ * These requests are not user questions and should not be forwarded to DSH.
  * @param {any[]} messages
  * @returns {any|null}
  */
@@ -4068,23 +4068,23 @@ const SYNTHETIC_PROGRESS_TEXTS = {
 };
 
 /**
- * 回放/等待 DSH 会话当前轮的回答到本次 provider 调用（去重场景专用）：
- * 同一提问被 VS Code 重复投递时，不新建会话、不重复提交 prompt，只把已有/正在产出的回答
- * 再流式给本调用，保证「裸提问」与「带上下文」两次调用都能拿到答案。
+ * Replay/wait for the current turn's answer from the DSH session for this provider call (deduplication scenarios only):
+ * when VS Code delivers the same question again, do not create a new session or resubmit the prompt; just stream the existing/in-progress answer
+ * to this call again, ensuring both the "bare question" and "with context" calls receive an answer.
  */
 /**
- * 从一条 DSH 会话事件里取出「要回写给 Copilot 的助手正文」。
+ * Extract the "assistant body text to write back to Copilot" from a DSH session event.
  *
- * 两代协议：
- *  - DSH 0.2.x（当前）：`assistant/message`——每个 step 一条助手消息，正文在
- *    `data.message.content` 的 `text` 块里（`reasoning` / `tool-call` 块不外发）；
- *  - DSH 0.1.x（旧）：`assistant/chunk` 的 `text-delta` 增量，历史里则只有整块
- *    `block-end`（此时用整块文本，见 alreadyEmitted 语义）。
+ * Two protocol generations:
+ *  - DSH 0.2.x (current): `assistant/message` — one assistant message per step, with the body in the `text` blocks of
+ *    `data.message.content` (`reasoning` / `tool-call` blocks are not sent out);
+ *  - DSH 0.1.x (old): `text-delta` increments in `assistant/chunk`; history only has a whole-block
+ *    `block-end` (use the whole text here; see alreadyEmitted semantics).
  *
- * 注意：0.2.x 起 DSH **不再发 `assistant/chunk`**，只认旧事件会让 Copilot 侧
- * 「任务已提交、却收不到任何回答」——这是 v0.8.48 之前版本的线上问题根因。
+ * Note: starting with 0.2.x, DSH **no longer emits `assistant/chunk`**; recognizing only the old event leaves the Copilot side with
+ * "task submitted, but no answer received" — the root cause of the production issue in versions before v0.8.48.
  * @param {any} event
- * @param {boolean} alreadyEmitted 本轮是否已经回写过正文（决定整块 block-end 是否要发）
+ * @param {boolean} alreadyEmitted Whether body text has already been written back this turn (determines whether the whole block-end should be emitted)
  * @returns {{kind: 'message'|'delta', text: string} | null}
  */
 function dshEventText(event, alreadyEmitted) {
@@ -4102,7 +4102,7 @@ function dshEventText(event, alreadyEmitted) {
   if (e.type === 'assistant/chunk' && data.chunk) {
     const c = data.chunk;
     if (c.type === 'block-end' && c.block && typeof c.block.text === 'string' && c.block.text.length > 0) {
-      // 增量已经流过就不再重发整块（旧协议的历史回放里只有整块）。
+      // Once increments have streamed through, do not resend the whole block (older-protocol history replay only has the whole block).
       return alreadyEmitted ? null : { kind: 'message', text: c.block.text };
     }
     if (c.type === 'text-delta' && typeof c.text === 'string' && c.text.length > 0) {
@@ -4113,8 +4113,8 @@ function dshEventText(event, alreadyEmitted) {
 }
 
 /**
- * 消费一批 DSH 会话事件：把助手正文回写给 Copilot，推进游标并报告回合是否结束。
- * 抽成纯函数（只依赖 progress.report）便于单测；实时轮询与历史回放共用同一套语义。
+ * Consume a batch of DSH session events: write the assistant body back to Copilot, advance the cursor, and report whether the turn has ended.
+ * Extracted as a pure function (depends only on progress.report) for easier unit testing; live polling and history replay share the same semantics.
  * @param {any[]} events
  * @param {{lastSeq?: number, started?: boolean, emitted?: boolean}} state
  * @param {{report: (part: any) => void}} progress
@@ -4133,11 +4133,11 @@ function applyDshEvents(events, state, progress) {
     if (!e || typeof e.seq !== 'number' || e.seq <= st.lastSeq) continue;
     st.lastSeq = e.seq;
     if (e.type === 'turn/start') {
-      st.started = true; // 防御：错过 turn/start 也照常流式
+      st.started = true; // Defensive: stream as usual even if turn/start was missed
       continue;
     }
     if (e.type === 'turn/end') {
-      st.started = true; // 防御：即使错过 turn/start 也正常结束
+      st.started = true; // Defensive: finish normally even if turn/start was missed
       st.ended = true;
       st.endReason = e.data && e.data.reason;
       continue;
@@ -4146,12 +4146,12 @@ function applyDshEvents(events, state, progress) {
     if (piece === null) continue;
     let text = piece.text;
     if (piece.kind === 'message') {
-      // 整段消息去外层空白：DSH 多步回答/收尾换行不要以空行或尾随空白进入 Copilot 回答。
+      // Trim outer whitespace from the whole message: DSH multi-step answers/trailing newlines should not enter the Copilot answer as blank lines or trailing whitespace.
       text = text.trim();
       if (!text) continue;
     }
     st.started = true;
-    // 同一个回合里多条助手消息之间补空行，避免正文粘连。
+    // Insert a blank line between multiple assistant messages in the same turn so their text does not run together.
     const sep = piece.kind === 'message' && st.emitted ? '\n\n' : '';
     progress.report(makeTextPart(sep + text));
     st.emitted = true;
@@ -4171,7 +4171,7 @@ async function replayDshAnswer(base, sid, timeoutMs, progress, token) {
       const e = item && item.event ? item.event : item;
       if (e && typeof e.seq === 'number' && e.type === 'turn/start') lastSeq = e.seq > 0 ? e.seq - 1 : 0;
     }
-  } catch (_) { /* 拿不到起点就从 0 开始 */ }
+  } catch (_) { /* If the start cannot be determined, start from 0 */ }
   while (Date.now() < deadline) {
     if (token.isCancellationRequested) return;
     let hist;
@@ -4189,7 +4189,7 @@ async function replayDshAnswer(base, sid, timeoutMs, progress, token) {
         const errDesc = reason.error ? (reason.error.code + ': ' + reason.error.message) : reason.kind;
         progress.report(makeTextPart('\n\n> ⚠️ DSH 任务未正常完成（' + errDesc + '）。可到 DSH 面板查看。'));
       } else if (!res.emitted) {
-        // 静默空回答是上一版最坑的故障形态（事件通道变了却看不出原因），这里明确提示。
+        // A silent empty answer was the nastiest failure mode in the previous version (the event channel changed but gave no clue why); explicitly notify here.
         progress.report(makeTextPart('> ⚠️ DSH 本轮没有产生可回写的正文（可能只执行了工具调用）。可到 DSH 面板查看完整执行过程。'));
       }
       return;
@@ -4199,7 +4199,7 @@ async function replayDshAnswer(base, sid, timeoutMs, progress, token) {
 }
 
 /**
- * dsh 语言模型提供方的请求处理。
+ * Request handler for the dsh language model provider.
  * @param {any[]} messages
  * @param {any} progress Progress<LanguageModelResponsePart>
  * @param {any} token CancellationToken
@@ -4207,29 +4207,29 @@ async function replayDshAnswer(base, sid, timeoutMs, progress, token) {
  */
 async function handleDshModelRequest(model, messages, options, progress, token) {
   const base = await apiBase();
-  // 解析模型选择：dsh-deepseek-* 固定映射 DeepSeek 官方模型；dsh 条目跟随 VS Code 配置
+  // Resolve model selection: dsh-deepseek-* maps to fixed official DeepSeek models; dsh entries follow VS Code configuration
   const fixed = resolveDshModelSelection((model && model.id) || 'dsh');
   const provider = fixed ? fixed.provider : cfg().get('dshPanel.chatProvider', '');
   const chatModel = fixed ? fixed.model : cfg().get('dshPanel.chatModel', '');
-  // 推理档位：VS Code 界面选择（options.modelConfiguration.reasoningEffort）优先，
-  // 其次 dshPanel.dshReasoningEffort 配置兜底，最后跟随 DSH 默认。
-  // 映射：none/off → off；low/high/max 直通（DSH 实测支持值）；其余忽略。
+  // Reasoning effort: the VS Code UI selection (options.modelConfiguration.reasoningEffort) takes priority,
+  // then the dshPanel.dshReasoningEffort configuration as fallback, and finally DSH's default.
+  // Mapping: none/off → off; low/high/max pass through (values empirically supported by DSH); ignore the rest.
   const DSH_EFFORTS = ['off', 'low', 'high', 'max'];
   const EFFORT_MAP = { none: 'off', off: 'off', low: 'low', high: 'high', max: 'max' };
   const uiEffort = String((options && (options.modelConfiguration || {}).reasoningEffort) || (options && (options.configuration || {}).reasoningEffort) || '');
   let effort = uiEffort || String(cfg().get('dshPanel.dshReasoningEffort', '') || '');
   if (EFFORT_MAP[effort]) effort = EFFORT_MAP[effort];
-  if (effort && !DSH_EFFORTS.includes(effort)) effort = ''; // 无效档位 → 跟随 DSH 默认
+  if (effort && !DSH_EFFORTS.includes(effort)) effort = ''; // Invalid reasoning effort → follow the DSH default
   const selectionKey = provider && chatModel ? (provider + '/' + chatModel + (effort ? '/' + effort : '')) : '';
-  // 当前轮图片：DSH 模型支持视觉输入（图片会作为 DSH prompt 的 image part 转发）。
-  // 纯图片提问没有可见文本，用占位文本保持会话映射和去重语义。
+  // Images for the current turn: DSH models support visual input (images are forwarded as image parts in the DSH prompt).
+  // Image-only questions have no visible text; use placeholder text to preserve session mapping and deduplication semantics.
   const currentImages = collectCurrentLmImages(messages);
   const currentPrompt = lastLmUserText(messages) || (currentImages.length ? '[图片]' : '');
-  // 提前并行定位当前聊天 sessionId（聊天文件名）：落盘有几秒竞态，
-  // 提前开始轮询可把等待藏在 DSH 就绪检查之后，不拖慢首答。
+  // Locate the current chat's sessionId (chat file name) in parallel in advance: persisting to disk has a race of a few seconds,
+  // starting polling early can hide the wait behind the DSH readiness check without slowing down the first answer.
   const sessionIdPromise = currentPrompt ? locateModelChatSessionId(currentPrompt, messages) : Promise.resolve(null);
   try {
-    // 合成请求（VS Code UI 辅助）：本地秒答，不转发 DSH、不建 DSH 会话
+    // Synthetic requests (VS Code UI helpers): answer locally and immediately; do not forward to DSH or create a DSH session
     const synthetic = detectSyntheticRequest(messages);
     if (synthetic) {
       if (synthetic.kind === 'progress') {
@@ -4254,7 +4254,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
       progress.report(makeTextPart('❌ 无法连接 DSH 服务（' + getUrl() + '）。请打开 DSH 面板确认其已启动。'));
       return;
     }
-    // 映射漂移自检（每次扩展会话一次，DSH 已确认可达）：模型改名后不再静默回落。
+    // Mapping-drift self-check (once per extension session, once DSH is confirmed reachable): after a model is renamed, it no longer silently falls back.
     checkDshModelDrift().catch(() => {});
 
     const fullConvText = serializeLmMessages(messages);
@@ -4262,7 +4262,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
       markForeignAssistant: cfg().get('dshPanel.markForeignAssistant', true)
     });
 
-    // 调试捕获：把 VS Code 交给模型的消息结构原样落盘（排查序列化问题用）
+    // Debug capture: persist the message structure VS Code passes to the model verbatim (for diagnosing serialization issues)
     if (cfg().get('dshPanel.debugModelMessages', false)) {
       try {
         const debugDir = path.join(getWorkspaceDir(), '.dsh-debug');
@@ -4322,9 +4322,9 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
       }
     }
 
-    // 聊天身份 → DSH 会话映射：直接以 Copilot 聊天文件名（sessionId）为键——
-    // 每个聊天唯一且稳定，一聊天对应一个 DSH 会话；仅当请求迟迟未落盘（极罕见）
-    // 才退到首问哈希兜底（仅供同题二次投递去重，转录校验防撞）。
+    // Chat identity → DSH session mapping: key directly by the Copilot chat file name (sessionId) —
+    // each chat is unique and stable, one chat corresponds to one DSH session; only when the request has still not reached disk for a long time (very rare)
+    // fall back to the first-question hash (only for deduplicating a second delivery of the same question; transcript verification prevents collisions).
     const workspacePath = getWorkspaceDir();
     const map = Object.assign({}, gContext.globalState.get(DSH_MODEL_MAP_KEY) || {});
     const diskId = await sessionIdPromise;
@@ -4334,11 +4334,11 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
     const FRESH_MS = 15 * 60 * 1000;
     const entryFresh = (e, ms) => e && typeof e.lastUsedAt === 'number' && (Date.now() - e.lastUsedAt) < (ms || FRESH_MS);
     let entry = map[chatKey];
-    // 直接命中校验（防串线）：同一聊天的转录里必然还留着「上次已发提问」；
-    // 找不到说明键撞车（别的聊天/旧聊天）→ 视作无条目（宁可新建，不可串线）。
-    // 首轮（无上一个提问）无法用转录校验，只能靠「同题 + 60 秒内活跃」判定是否为
-    // 同一提问的二次投递（VS Code 裸提问/带上下文两次调用相隔仅数秒）；
-    // 超过 60 秒视为别的聊天撞题 → 新建会话。
+    // Direct-hit verification (to prevent cross-talk): the same chat's transcript must still contain the "previously sent question";
+    // if it cannot be found, the key collided (another chat/old chat) → treat as no entry (create a new one rather than cross-talk).
+    // On the first turn (no previous question), transcript verification is impossible, so only "same question + active within 60 seconds" can identify
+    // a second delivery of the same question (VS Code's bare-question and with-context calls are only seconds apart);
+    // beyond 60 seconds, treat it as a different chat colliding on the same question → create a new session.
     if (entry && entry.dshSessionId && entry.workspacePath === workspacePath) {
       const prevPrompt = prevLmUserText(messages);
       const isSameChat = prevPrompt
@@ -4346,15 +4346,15 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
         : (entry.lastUserText === currentPrompt && entryFresh(entry, 60 * 1000));
       if (!isSameChat) entry = null;
     }
-    // 兜底找回：极少数「请求迟迟未落盘 → 上一轮走了哈希键、本轮才拿到 sessionId 键」的情况，
-    // 在映射表里找回属于同一聊天的条目（sessionId 直接映射下的安全网）。
+    // Fallback recovery: for the rare case where "request took a long time to reach disk → the previous turn used the hash key, while this turn got the sessionId key",
+    // recover the entry belonging to the same chat from the mapping table (a safety net under direct sessionId mapping).
     if (!entry || !entry.dshSessionId || entry.workspacePath !== workspacePath) {
       const prevPrompt = prevLmUserText(messages);
       if (prevPrompt) {
-        // 非首轮转录找回：在所有同工作区、15 分钟内活跃的条目里，找「记录的上个提问仍出现在
-        // 当前转录中」的候选，优先选出现位置最靠后的（最接近当前提问 → 最可能是同一条对话）。
-        // 注意不能锚定 prevPrompt：切到其它模型后，紧邻的上一个提问是别的模型答的，
-        // 而条目记录的是最后一次 DSH 提问，两者未必相同（第二次切回时的断链根因）。
+        // Non-first-turn transcript recovery: among all entries in the same workspace active within 15 minutes, find candidates whose "recorded previous question still appears in
+        // the current transcript"; prefer the one appearing at the latest position (closest to the current question → most likely the same conversation).
+        // Note: do not anchor to prevPrompt: after switching to another model, the immediately preceding question was answered by that other model,
+        // whereas the entry records the last DSH question; the two are not necessarily the same (the root cause of the broken link when switching back a second time).
         let best = null;
         let bestIdx = -1;
         for (const k of Object.keys(map)) {
@@ -4365,10 +4365,10 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
         }
         if (best) {
           entry = best;
-          map[chatKey] = best; // 登记到当前键下，后续保持一致
+          map[chatKey] = best; // Register under the current key so subsequent lookups stay consistent
         }
       } else {
-        // 首轮：只允许 60 秒内的同题合并（VS Code 裸提问/带上下文两次调用相隔数秒）
+        // First turn: only allow same-question merging within 60 seconds (VS Code's bare-question and with-context calls are several seconds apart)
         for (const k of Object.keys(map)) {
           const e = map[k];
           if (e && e.dshSessionId && e.workspacePath === workspacePath
@@ -4380,10 +4380,10 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
         }
       }
     }
-    // 当前提问（最后一条用户消息）的附件签名：引用变化说明带来了新文件，
-    // 不属于「同一提问的重复投递」，必须放行发送（否则新拖的文件永远发不出去）。
-    // 只取最后一条用户消息——裸提问/带上下文两次投递的 history 序列化可能不同，
-    // 全对话拼接会误伤去重（此前 v0.8.30 的教训）。
+    // Attachment signature of the current question (last user message): a reference change means new files were added,
+    // so this is not a "repeat delivery of the same question"; it must be allowed to send (otherwise newly dragged files could never be sent).
+    // Use only the last user message — the serialized history may differ between the bare-question and with-context deliveries;
+    // concatenating the whole conversation would break deduplication (a lesson from earlier v0.8.30).
     let currentAttachSig = currentImages.length ? ('|images:' + lmImagesSignature(currentImages)) : '';
     for (let i = (messages || []).length - 1; i >= 0; i--) {
       const mm = messages[i];
@@ -4396,9 +4396,9 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
         break;
       }
     }
-    // 去重：VS Code 会把同一次提问投递两次（「裸提问」+「instructions+<prompt>提问」），
-    // 归一化后 currentPrompt 相同且附件签名一致；此时若该会话已有进行中/已完成的同题
-    // 回合（20 秒内），直接回放答案，避免 DSH 出现两个会话或同题重复提交。
+    // Deduplication: VS Code delivers the same question twice ("bare question" + "instructions+<prompt> question");
+    // after normalization currentPrompt is identical and attachment signatures match; if that session already has an in-progress/completed same-question
+    // turn (within 20 seconds), replay the answer directly to avoid DSH showing two sessions or submitting the same question twice.
     if (entry && entry.dshSessionId && entry.workspacePath === workspacePath
       && entry.lastUserText === currentPrompt
       && (entry.lastAttachSig || '') === currentAttachSig
@@ -4413,32 +4413,32 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
     let isNewSession = false;
     if (entry && entry.dshSessionId && entry.workspacePath === workspacePath) {
       sid = entry.dshSessionId;
-      // 增量（方案A）：定位最后一条「DSH 已知」消息的边界，只发其后的内容——
-      // DSH 自己答过的轮次由 DSH 会话回放、不回传（省 token）；
-      // 切走期间其他模型的问答（外来段）+ 当前提问是 DSH 唯一缺失的信息，补发并打产地标签。
+      // Increment (Option A): locate the boundary at the last "already known to DSH" message and send only what follows —
+      // turns DSH answered itself are replayed by the DSH session and not sent back (saves tokens);
+      // Q&A from other models while switched away (the foreign segment) + the current question are the only information DSH is missing; resend them with provenance tags.
       const boundary = findDshKnownBoundary(messages, entry.lastUserText);
       if (boundary >= 0) {
         const delta = buildDshTaskText((messages || []).slice(boundary + 1), { markForeignAssistant: cfg().get('dshPanel.markForeignAssistant', true) });
         if (delta.trim()) taskText = delta;
       } else {
-        // 兜底：找不到产地标记（历史被编辑等）→ 退化为「上次已发提问之后」的增量
+        // Fallback: provenance marker not found (history was edited, etc.) → degrade to the increment "after the last sent question"
         const idx = findLmUserIndex(messages, entry.lastUserText);
         if (idx >= 0) {
           const delta = buildDshTaskText((messages || []).slice(idx + 1), { markForeignAssistant: cfg().get('dshPanel.markForeignAssistant', true) });
           if (delta.trim()) taskText = delta;
         }
       }
-      // 模型/档位切换：与上次选择不一致时重新 selectModel（同一聊天保持同一 DSH 会话）
+      // Model/effort switch: when different from the last selection, call selectModel again (the same chat keeps the same DSH session)
       if (selectionKey && entry.selection !== selectionKey) {
         try {
           await selectModelForSession(base, sid, provider, chatModel, effort);
           entry.selection = selectionKey;
         } catch (e) {
-          // 会话已不存在时让后面的 session.prompt 走统一恢复流程，不在这里提前失败。
+          // If the session no longer exists, let the subsequent session.prompt go through the unified recovery flow; do not fail early here.
           if (!isMissingDshSessionError(e)) throw e;
         }
       }
-      // 找不到上次提问（消息被编辑等）则用全量（重复但正确）
+      // If the last question cannot be found (message edited, etc.), use the full history (redundant but correct)
     } else {
       const createPayload = { cwd: workspacePath };
       const preset = cfg().get('dshPanel.chatAgentPreset', '');
@@ -4460,7 +4460,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
     entry.lastUsedAt = Date.now();
     await gContext.globalState.update(DSH_MODEL_MAP_KEY, map);
     if (!taskText.trim()) taskText = currentPrompt || '[图片]';
-    // 先取事件游标（必须在提交任务之前，避免把 turn/start 一并吃掉导致流式判定失效）
+    // Get the event cursor first (must be before submitting the task, to avoid consuming turn/start as well and breaking streaming detection)
     const timeoutMs = Number(cfg().get('dshPanel.chatTimeoutMs', 900000)) || 900000;
     const deadline = Date.now() + timeoutMs;
     let lastSeq = 0;
@@ -4473,7 +4473,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
         const e = item && item.event ? item.event : item;
         if (e && typeof e.seq === 'number' && e.seq > lastSeq) lastSeq = e.seq;
       }
-    } catch (_) { /* 读不到游标从 0 开始 */ }
+    } catch (_) { /* If the cursor cannot be read, start from 0 */ }
 
     let promptContent = buildLmPromptContent(taskText, currentImages);
     const submitPrompt = async (content) => {
@@ -4522,7 +4522,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
           try {
             await selectModelForSession(base, newSid, provider, chatModel, effort);
             entry.selection = selectionKey;
-          } catch (_) { /* 模型选择失败不阻断会话恢复，按 DSH 默认模型运行 */ }
+          } catch (_) { /* Model selection failure does not block session recovery; run with DSH's default model */ }
         }
         try { await gContext.globalState.update(DSH_MODEL_MAP_KEY, map); } catch (_) {}
         taskText = fullTaskText || taskText;
@@ -4533,7 +4533,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
         throw promptErr;
       }
     }
-    // 不再把「⏳ 已提交给 DeepSeek Harness…」写进用户回答；用不可见标记保留产地识别。
+    // No longer write "⏳ Submitted to DeepSeek Harness…" into the user-visible answer; retain provenance detection with an invisible marker.
     progress.report(makeTextPart(DSH_ANSWER_MARKER));
     console.log('[DeepSeek Harness] dsh 模型请求已提交，session=' + sid);
 
@@ -4564,7 +4564,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
           const errDesc = reason.error ? (reason.error.code + ': ' + reason.error.message) : reason.kind;
           progress.report(makeTextPart('\n\n> ⚠️ DSH 任务未正常完成（' + errDesc + '）。可到 DSH 面板查看。'));
         } else if (!res.emitted) {
-          // 静默空回答是上一版最坑的故障形态（事件通道变了却看不出原因），这里明确提示。
+          // A silent empty answer was the nastiest failure mode in the previous version (the event channel changed but gave no clue why); explicitly notify here.
           progress.report(makeTextPart('> ⚠️ DSH 本轮没有产生可回写的正文（可能只执行了工具调用）。可到 DSH 面板查看完整执行过程。'));
         }
         console.log('[DeepSeek Harness] dsh 模型请求完成');
@@ -4584,32 +4584,32 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
 }
 
 /**
- * 解析 DSH 模型条目 → DeepSeek 官方固定选择；'dsh' 条目返回 null（跟随 VS Code 配置）。
+ * Parse a DSH model entry → fixed official DeepSeek selection; the 'dsh' entry returns null (follows VS Code configuration).
  *
- * 与 DeepSeek 现役模型对齐（2026-09-10 API 变更，模型选择器里只保留现役条目）：
- *  - `deepseek-flash` = DeepSeek-V4.1-Flash（原生多模态），取代旧的 `deepseek-v4-flash`；
- *  - 旧名 `deepseek-v4-flash` / `deepseek-v4-flash-vision-exp` 官方仅保留兼容路由
- *    （请求由 V4.1-Flash 承接、按 Flash 计价），DSH 侧**不存在**这两个模型 id，
- *    对应条目已从选择器移除；这里仍解析这些历史 id，兼容老聊天/配置里留存的条目；
- *  - `deepseek-v4-pro` = DeepSeek-V4-Pro-0813，继续提供。
- * 映射值必须是 DSH `llm-deepseek` 配置里实际登记的模型 id——DSH 的
- * `session.selectModel` 会用 `llm.listModels` 校验，选不中的模型会报
- * `session/model-unavailable` 并回落到 DSH 默认模型（见 {@link checkDshModelDrift}）。
+ * Aligned with DeepSeek's currently available models (2026-09-10 API change; only active entries remain in the model picker):
+ *  - `deepseek-flash` = DeepSeek-V4.1-Flash (natively multimodal), replacing the old `deepseek-v4-flash`;
+ *  - Old names `deepseek-v4-flash` / `deepseek-v4-flash-vision-exp` are only kept as compatibility routes by the official API
+ *    (requests are handled by V4.1-Flash and billed at Flash rates); these two model ids **do not exist** on the DSH side,
+ *    so their entries have been removed from the picker; these historical ids are still resolved here for compatibility with older chats or configuration entries that still use them;
+ *  - `deepseek-v4-pro` = DeepSeek-V4-Pro-0813, still available.
+ * Mapped values must be model ids actually registered in DSH's `llm-deepseek` configuration — DSH's
+ * `session.selectModel` validates with `llm.listModels`; an unavailable model reports
+ * `session/model-unavailable` and falls back to the DSH default model (see {@link checkDshModelDrift}).
  * @param {string} modelId
  * @returns {{provider: string, model: string} | null}
  */
 function resolveDshModelSelection(modelId) {
   if (modelId === 'dsh-deepseek-v4-pro') return { provider: 'deepseek-official', model: 'deepseek-v4-pro' };
   if (modelId === 'dsh-deepseek-flash') return { provider: 'deepseek-official', model: 'deepseek-flash' };
-  // 历史条目 id（0.8.47 及更早的版本用过）：老会话/设置里可能还留着，继续指向同一模型。
+  // Legacy entry ids (used by versions 0.8.47 and earlier): they may still be present in old sessions/settings and continue to point to the same model.
   if (modelId === 'dsh-deepseek-v4-flash') return { provider: 'deepseek-official', model: 'deepseek-flash' };
   if (modelId === 'dsh-deepseek-v4-flash-vision-exp') return { provider: 'deepseek-official', model: 'deepseek-flash' };
   return null;
 }
 
 /**
- * 纯函数：把「条目 → DSH 模型」的映射与 DSH 模型目录的 groups
- * 比对，返回未在册的映射。抽出来便于单测（不依赖真实 DSH）。
+ * Pure function: compare the "entry → DSH model" mapping against the groups in the DSH model catalog,
+ * returning mappings that are not registered. Extracted for easy unit testing (does not depend on a real DSH instance).
  * @param {Array<{id: string, models: Array<{id: string}>}>} groups
  * @param {Array<{id: string}>} defs
  * @returns {Array<{entryId: string, provider: string, model: string}>}
@@ -4619,7 +4619,7 @@ function findMissingDshModels(groups, defs) {
   const missing = [];
   for (const def of defs) {
     const sel = resolveDshModelSelection(def.id);
-    if (sel === null) continue; // 'dsh' 条目跟随 DSH 设置，不固定模型
+    if (sel === null) continue; // The 'dsh' entry follows DSH settings and does not pin a model
     const group = list.find((g) => g && g.id === sel.provider);
     const hit = group && Array.isArray(group.models) && group.models.some((m) => m && m.id === sel.model);
     if (!hit) missing.push({ entryId: def.id, provider: sel.provider, model: sel.model });
@@ -4627,7 +4627,7 @@ function findMissingDshModels(groups, defs) {
   return missing;
 }
 
-/** 新版 DSH 由 models 提供目录；只在找不到新路由时回退，不掩盖认证/服务错误。 */
+/** Newer DSH provides the catalog through models; fall back only when the new route is not found, without masking authentication/service errors. */
 async function fetchDshModelCatalog(base) {
   const payload = { args: {} };
   let catalog;
@@ -4647,21 +4647,21 @@ async function fetchDshModelCatalog(base) {
 }
 
 /**
- * 校验「VS Code 条目 → DSH 模型 id」的映射在 DSH 里真实存在（每次扩展会话最多一次）。
+ * Verify that the "VS Code entry → DSH model id" mapping actually exists in DSH (at most once per extension session).
  *
- * 为什么需要：DSH 的 `session.selectModel` 校验失败时扩展会**静默**回落 DSH 默认模型，
- * 用户只在选择器里看到选项、却不知道实际跑的是别的模型（模型改名后就是这样翻车的）。
- * 这里在 DSH 可达时读一次模型目录（DSH Web 模型选择器的同一数据源），
- * 发现失配就明确告警，避免再次静默。
+ * Why this is needed: when DSH's `session.selectModel` validation fails, the extension **silently** falls back to the DSH default model,
+ * so users only see the option in the picker and do not know another model is actually running (this is how a model rename broke things).
+ * Here, once DSH is reachable, read the model catalog once (the same data source as the DSH Web model picker)
+ * and clearly warn on mismatches, avoiding another silent fallback.
  * @returns {Promise<void>}
  */
 async function checkDshModelDrift() {
   if (dshModelDriftChecked) return;
   try {
-    if (!(await checkUrl(getUrl()))) return; // DSH 没在跑：本次不置位，下次提问再查
+    if (!(await checkUrl(getUrl()))) return; // DSH is not running: do not set the flag this time; check again on the next question
     const base = await apiBase();
     const catalog = await fetchDshModelCatalog(base);
-    dshModelDriftChecked = true; // 拿到确定结论后才置位
+    dshModelDriftChecked = true; // Set the flag only after reaching a definite conclusion
     const groups = catalog.groups;
     const missing = findMissingDshModels(groups, DSH_MODEL_DEFS);
     if (missing.length === 0) return;
@@ -4675,13 +4675,13 @@ async function checkDshModelDrift() {
     console.warn('[DeepSeek Harness] ' + text);
     vscode.window.showWarningMessage(text);
   } catch (e) {
-    // 更老的 dsh 没有模型目录、或认证不可用：不打断对话（映射仍按现有约定工作）。
+    // Older dsh has no model catalog, or authentication is unavailable: do not interrupt the conversation (the mapping still works under the existing convention).
     dshModelDriftChecked = true;
   }
 }
 
 /**
- * 为 DSH 会话选择模型（含可选推理档位）；失败静默回退 DSH 默认。
+ * Select a model for the DSH session (with optional reasoning effort); on failure, silently fall back to the DSH default.
  * @param {string} base
  * @param {string} sid
  * @param {string} provider
@@ -4696,16 +4696,16 @@ async function selectModelForSession(base, sid, provider, chatModel, effort) {
     await dshRpc(base, 'session.selectModel', payload, 20000);
     return true;
   } catch (_) {
-    return false; // 选择失败则用 DSH 默认模型/档位
+    return false; // If selection fails, use the DSH default model/effort
   }
 }
 
 /**
- * VS Code 模型选择器里的 DSH 条目定义——只列 DeepSeek **现役**模型（退役模型不再出现，
- * 否则用户会选到一个 DSH 根本不认的条目并被静默回落）。
+ * DSH entry definitions in the VS Code model picker — list only DeepSeek's **active** models (retired models no longer appear,
+ * otherwise users could pick an entry DSH does not recognize at all and be silently fallen back).
  *
- * 成本口径：DeepSeek 官网 Models & Pricing（2026-09 调价后的**峰值价**，每 1M tokens；
- * 非高峰时段为半价）。字段名对齐 vizards 的 toModelCostInfo。
+ * Cost basis: DeepSeek's official Models & Pricing (**peak pricing** after the 2026-09 price update, per 1M tokens;
+ * half price during off-peak hours). Field names align with vizards' toModelCostInfo.
  */
 const DSH_MODEL_DEFS = [
   { id: 'dsh', name: 'DSH (DeepSeek Harness)', detail: '默认：跟随 DSH 设置模型 · 档位可配',
@@ -4722,7 +4722,7 @@ const DSH_MODEL_DEFS = [
 ];
 
 /**
- * 注册 dsh 语言模型提供方（VS Code 1.94+，vscode.lm）。
+ * Register the dsh language model provider (VS Code 1.94+, vscode.lm).
  * @param {import('vscode').ExtensionContext} context
  */
 function registerDshModelProvider(context) {
@@ -4732,13 +4732,13 @@ function registerDshModelProvider(context) {
   }
   if (!cfg().get('dshPanel.enableDshModel', true)) return;
   try {
-    // 关键（借鉴 vizards.deepseek-v4-for-copilot）：提供 onDidChangeLanguageModelChatInformation
-    // 事件，并在注册后触发一次——VS Code 会缓存模型信息，若不触发变更事件，
-    // 缓存里可能是不含 configurationSchema 的旧数据，导致「推理档位」UI 不渲染。
+    // Key point (borrowed from vizards.deepseek-v4-for-copilot): provide onDidChangeLanguageModelChatInformation
+    // event and fire it once after registration — VS Code caches model information; if no change event is fired,
+    // the cache may contain old data without configurationSchema, so the "reasoning effort" UI does not render.
     const dshModelEmitter = new vscode.EventEmitter();
-    // 与 vizards.deepseek-v4-for-copilot 对齐：VS Code 核心依据 provider 返回的
-    // languageModelChatInformation 顶级字段渲染「推理档位」配置 pill。成本用合法货币串
-    // （避免 '—' 这类非法值），reasoningEffort 属性带 group:'navigation'。
+    // Aligned with vizards.deepseek-v4-for-copilot: VS Code core renders the "reasoning effort" configuration pill based on
+    // top-level fields of languageModelChatInformation returned by the provider. For cost, use a valid currency string
+    // (to avoid invalid values such as '—'), and the reasoningEffort property has group:'navigation'.
     const dshModelDefs = DSH_MODEL_DEFS;
     const dshReasoningEffortSchema = {
       type: 'string',
@@ -4764,31 +4764,31 @@ function registerDshModelProvider(context) {
           version: '0.8.9',
           detail: m.detail,
           tooltip: 'DeepSeek Harness：在工作区解析任务、执行工具后解答；模型与推理档位可配置',
-          // 上下文/输出上限对齐 DSH 侧实际模型配置（llm-deepseek：contextWindow 1000000、
-          // maxTokens 393216）——VS Code 据此决定塞给 DSH 的历史长度，写小了会静默截断。
+          // Context/output limits match the actual model configuration on the DSH side (llm-deepseek: contextWindow 1000000,
+          // maxTokens 393216) — VS Code uses this to decide how much history to pass to DSH; setting it too low silently truncates.
           maxInputTokens: 1000000,
           maxOutputTokens: 393216,
-          // 门控字段（对齐 vizards：isBYOK/isUserSelectable 让模型可被选、可配置）
+          // Gate fields (aligned with vizards: isBYOK/isUserSelectable make the model selectable and configurable)
           isBYOK: true,
           isUserSelectable: true,
-          // toolCalling 声明为 true：Agent 模式的模型选择器只列出支持工具的模型。
-          // DSH 用自己的工具执行，VS Code 传入的工具（options.tools）一律忽略、不返回工具调用，无冲突。
-          // 当前轮图片会作为 image part 转发给 DSH；每个模型按自己的输入模态声明。
-          // 若某个旧版 DSH 不接受图片，请求会自动回退为纯文本并在回答中说明，不阻断对话。
+          // Declare toolCalling as true: the model picker in Agent mode only lists models that support tools.
+          // DSH uses its own tool execution; tools passed by VS Code (options.tools) are ignored entirely and no tool calls are returned, so there is no conflict.
+          // Images from the current turn are forwarded to DSH as image parts; each model declares according to its own input modalities.
+          // If some older DSH does not accept images, the request automatically falls back to plain text and explains this in the answer, without blocking the conversation.
           capabilities: { toolCalling: true, imageInput: m.imageInput !== false },
-          // 成本信息（对齐 vizards toModelCostInfo 字段，用合法货币串以免核心解析异常）
+          // Cost information (aligned with vizards toModelCostInfo fields; use valid currency strings to avoid core parsing errors)
           priceCategory: 'low',
           ...m.cost,
-          // 模型配置 schema：让 VS Code 在模型选择器里显示「推理档位」下拉，
-          // 用户选中值经 options.modelConfiguration.reasoningEffort 传回 provider。
+          // Model configuration schema: lets VS Code show a "reasoning effort" dropdown in the model picker,
+          // and the user's selected value is passed back to the provider via options.modelConfiguration.reasoningEffort.
           configurationSchema: { properties: { reasoningEffort: dshReasoningEffortSchema } }
         }));
-        // 落盘实际返回的 provider info，便于确认 configurationSchema 是否传给 VS Code。
+        // Persist the provider info actually returned, to verify whether configurationSchema is passed to VS Code.
         try {
           const dbgDir = path.join(os.homedir(), '.dsh-debug');
           fs.mkdirSync(dbgDir, { recursive: true });
           fs.writeFileSync(path.join(dbgDir, 'provider-info.json'), JSON.stringify({ ts: Date.now(), models: info }, null, 2), 'utf8');
-        } catch (_) { /* 忽略 */ }
+        } catch (_) { /* Ignore */ }
         return info;
       },
       provideLanguageModelChatResponse(model, messages, options, progress, token) {
@@ -4800,20 +4800,20 @@ function registerDshModelProvider(context) {
       }
     };
     context.subscriptions.push(vscode.lm.registerLanguageModelChatProvider('dsh', provider));
-    // ① 激活 Copilot Chat（若已安装），确保模型信息的实时监听器存在；
-    // ② 多次触发变更事件 + 主动 selectChatModels 强制重查，覆盖核心/聊天扩展的模型缓存。
+    // (1) Activate Copilot Chat (if installed) to ensure the live listener for model information exists;
+    // (2) Fire the change event several times + actively call selectChatModels to force a re-query, covering the model caches of core/chat extensions.
     try {
       const copilotChat = vscode.extensions.getExtension('github.copilot-chat');
       if (copilotChat) {
         copilotChat.activate().then(() => {
-          setTimeout(() => { try { dshModelEmitter.fire(); } catch (_) { /* 已释放则忽略 */ } }, 50);
-        }).catch(() => { /* 无监听器则忽略 */ });
+          setTimeout(() => { try { dshModelEmitter.fire(); } catch (_) { /* Ignore if already disposed */ } }, 50);
+        }).catch(() => { /* Ignore if there is no listener */ });
       }
-    } catch (_) { /* 未安装或无监听器则忽略 */ }
+    } catch (_) { /* Ignore if not installed or no listener */ }
     [300, 1200, 3000, 6000].forEach((ms) => {
-      setTimeout(() => { try { dshModelEmitter.fire(); } catch (_) { /* 已释放则忽略 */ } }, ms);
+      setTimeout(() => { try { dshModelEmitter.fire(); } catch (_) { /* Ignore if already disposed */ } }, ms);
     });
-    setTimeout(() => { try { vscode.lm.selectChatModels({ vendor: 'dsh' }).catch(() => {}); } catch (_) { /* 忽略 */ } }, 700);
+    setTimeout(() => { try { vscode.lm.selectChatModels({ vendor: 'dsh' }).catch(() => {}); } catch (_) { /* Ignore */ } }, 700);
     context.subscriptions.push(dshModelEmitter);
     dshModelProviderRegistered = true;
     console.log('[DeepSeek Harness] dsh 语言模型提供方已注册（模型选择器可见），已触发模型信息刷新');
@@ -4823,11 +4823,11 @@ function registerDshModelProvider(context) {
 }
 
 /**
- * 诊断：列出 VS Code 语言模型注册表里的模型及其 metadata（含 configurationSchema 是否存在），
- * 与 vizards（vendor=deepseek）对比，用于定位「推理档位」UI 不渲染的原因。
+ * Diagnostics: list models in the VS Code language model registry and their metadata (including whether configurationSchema exists),
+ * and compare with vizards (vendor=deepseek), to locate why the "reasoning effort" UI does not render.
  */
 async function diagnoseModels() {
-  // 固定输出到用户主目录（不依赖当前工作区，保证一定可找到）
+  // Write fixed output to the user's home directory (independent of the current workspace, so it is always findable)
   const debugDir = path.join(os.homedir(), '.dsh-debug');
   try {
     fs.mkdirSync(debugDir, { recursive: true });
@@ -4868,7 +4868,7 @@ async function diagnoseModels() {
 }
 
 /**
- * 「DSH 状态」诊断命令：报告模型提供方注册情况、DSH 连通性与当前模型配置。
+ * "DSH Status" diagnostic command: report model provider registration status, DSH connectivity, and current model configuration.
  */
 async function showChatStatus() {
   const reachable = await checkUrl(getUrl());
@@ -4888,7 +4888,7 @@ async function showChatStatus() {
 }
 
 /**
- * 生成认证状态的诊断文本（「DSH 状态」命令用）。
+ * Generate diagnostic text for authentication status (used by the "DSH Status" command).
  * @returns {Promise<string>}
  */
 async function authStatusText() {
@@ -5189,15 +5189,15 @@ function activate(context) {
 
       render(view);
 
-      // DSH 页面（iframe）内点击外部链接时，由 dsh-open-links 插件通过
-      // postMessage 逐级转发到这里，用系统默认浏览器打开。
+      // When an external link is clicked inside the DSH page (iframe), the dsh-open-links plugin forwards it step by step via
+      // postMessage to here, where it is opened in the system default browser.
       view.webview.onDidReceiveMessage((m) => handleWebviewMessage(m, view.webview));
 
       const cfgSub = vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('dshPanel')) {
           render(view);
         } else if (e.affectsConfiguration('editor.fontSize')) {
-          // 仅字号变化时不重载 iframe（避免打断当前对话），只推送新的缩放值。
+          // When only the font size changes, do not reload the iframe (to avoid interrupting the current conversation); push only the new scale value.
           view.webview.postMessage({ type: 'dsh-font-scale', scale: getFontScale() });
         }
       });
@@ -5215,14 +5215,14 @@ function activate(context) {
     webviewOptions: { retainContextWhenHidden: true }
   });
 
-  // 编辑器标签页模式：在编辑器区域以标签页打开 DSH（页面宽度最大化、可右键 Pin 住）。
-  // 复用侧边栏的渲染与消息逻辑，单例：已打开则聚焦，未打开则新建。
+  // Editor tab mode: open DSH as a tab in the editor area (maximizes page width and can be pinned via the context menu).
+  // Reuses the sidebar's rendering and message logic; singleton: focus it if already open, create it if not.
   const openInTabCmd = vscode.commands.registerCommand('dshPanel.openInTab', async () => {
     if (activeTab) {
       activeTab.reveal();
       return;
     }
-    // 在当前活跃编辑器所在的列打开（不另开一栏）；无活跃编辑器时用第一列。
+    // Open in the column of the currently active editor (do not create another column); use the first column when there is no active editor.
     const column = (vscode.window.activeTextEditor && vscode.window.activeTextEditor.viewColumn) || vscode.ViewColumn.One;
     const panel = vscode.window.createWebviewPanel(
       'dsh.tab',
@@ -5231,9 +5231,9 @@ function activate(context) {
       { enableScripts: true, retainContextWhenHidden: true }
     );
     activeTab = panel;
-    // 标签页接管 DSH：侧边栏若已打开则改为占位，避免双 webview 同时加载 DSH 互斥。
+    // Tab takes over DSH: if the sidebar is already open, change it to a placeholder to avoid two webviews loading DSH simultaneously and excluding each other.
     if (activeView) {
-      activeView.description = '在标签页中打开';
+      activeView.description = 'Open in a tab';
       activeView.webview.html = buildSuspendedHtml();
     }
     let disposed = false;
@@ -5257,7 +5257,7 @@ function activate(context) {
       if (e.affectsConfiguration('dshPanel')) {
         reloadTab();
       } else if (e.affectsConfiguration('editor.fontSize')) {
-        // 仅字号变化时不重载 iframe（避免打断当前对话），只推送新的缩放值。
+        // When only the font size changes, do not reload the iframe (to avoid interrupting the current conversation); push only the new scale value.
         panel.webview.postMessage({ type: 'dsh-font-scale', scale: getFontScale() });
       }
     });
@@ -5267,7 +5267,7 @@ function activate(context) {
       cfgSub.dispose();
       if (activeTab === panel) activeTab = null;
       if (tabReloadFn === reloadTab) tabReloadFn = null;
-      // 标签页关闭后，恢复侧边栏（若侧边栏仍存在）。
+      // After the tab closes, restore the sidebar (if it still exists).
       if (activeView) {
         render(activeView);
       }
@@ -5279,8 +5279,8 @@ function activate(context) {
 
   const refreshCmd = vscode.commands.registerCommand('dshPanel.refresh', () => {
     if (activeView) {
-      // 始终重载面板页面：render 会重建 iframe 重新加载 DSH Web GUI；
-      // 服务在线时 ensureRunningOnce 仅复用不重启，不影响 dsh web 进程与运行中的任务。
+      // Always reload the panel page: render rebuilds the iframe and reloads the DSH Web GUI;
+      // when the service is online, ensureRunningOnce only reuses it without restarting, so the dsh web process and running tasks are unaffected.
       render(activeView);
     } else {
       vscode.window.showInformationMessage('DeepSeek Harness 面板尚未打开，请先点击侧边栏图标。');
@@ -5298,8 +5298,8 @@ function activate(context) {
     }
     const view = activeView;
 
-    // dsh 正在运行、且不是本窗口启动时，重启会中断其他窗口的任务，先征得确认。
-    // dsh 未运行、或本就是本窗口启动时，无需确认直接重启/启动。
+    // When dsh is running and was not started by this window, restarting would interrupt other windows' tasks; ask for confirmation first.
+    // When dsh is not running, or was started by this window, restart/start directly without confirmation.
     const running = await checkUrl(getUrl());
     if (running && !managedChild) {
       const choice = await vscode.window.showWarningMessage(
@@ -5353,15 +5353,15 @@ function activate(context) {
     }
   });
 
-  // VS Code 切换工作区（文件夹）时，把新工作区也注册进 DSH 列表。
+  // When VS Code switches workspaces (folders), register the new workspace in the DSH list as well.
   const wsSub = vscode.workspace.onDidChangeWorkspaceFolders(() => {
     registerWorkspace().catch(() => {});
   });
 
-  // 发送选中内容到 DSH 对话框
+  // Send selected content to the DSH dialog box
   const sendSelectionCmd = vscode.commands.registerCommand('dsh.sendSelection', async () => {
     const editor = vscode.window.activeTextEditor;
-    // 发送目标：优先编辑器标签页，其次侧边栏面板。
+    // Send target: prefer the editor tab, then the sidebar panel.
     const target = activeTab || activeView;
     if (!editor || !target) {
       vscode.window.showWarningMessage('Please first open the DeepSeek Harness panel or tab and select the code.');
@@ -5414,13 +5414,13 @@ function activate(context) {
 
 function deactivate() {
   stopActiveEditorContext();
-  // 扩展停用时，按配置决定是否结束由本扩展启动的 dsh 进程。
+  // When the extension is deactivated, decide according to configuration whether to end the dsh process started by this extension.
   const killOnDispose = cfg().get('dshPanel.killOnDispose', true);
   if (killOnDispose && managedChild) {
     killTree(managedChild);
     managedChild = null;
   }
-  // 关闭受管认证代理（令牌已缓存进 globalState，下次启动可无感复用）。
+  // Close the managed authentication proxy (the token is already cached in globalState and can be transparently reused on the next startup).
   if (authProxy) {
     const p = authProxy;
     authProxy = null;
@@ -5430,7 +5430,7 @@ function deactivate() {
 
 module.exports = { activate, deactivate };
 
-// 仅供测试钩子使用（打包体积无影响；运行时行为不变）。
+// For test hooks only (no effect on bundle size; runtime behavior is unchanged).
 module.exports.__internals = {
   createAuthProxy,
   ensureAuthProxy,
