@@ -2,6 +2,14 @@
 
 This project follows [Semantic Versioning](https://semver.org/). See [GitHub](https://github.com/nnoskov/DSH-for-VS-Code/commits/main) for the full commit history.
 
+## 2.1.1 — Marketplace metadata, English install prompts and settings polish
+
+- **Marketplace metadata**: added the `AI` and `Chat` categories and the `DSH` and `DeepSeek` keywords to `package.json`.
+- **English installation prompts**: translated the DSH installation confirmation, progress, failure message and Windows desktop-app hint from Chinese to English.
+- **`dshPanel.dshCommand` documentation**: clarified in the setting description and all three READMEs that the value is resolved from PATH by default and must be a single executable path without arguments on Linux, macOS and Remote-WSL; also noted when VS Code needs to be reloaded after a change.
+- **Settings UI**: renamed the extension settings section from `DeepSeek Harness Panel` to `DSH Panel`.
+- **Changelog**: translated the changelog header to English and fixed the Semantic Versioning link.
+
 ## 2.1.0 — DSH command palette, bundled plugin diagnostics and Secondary Side Bar
 
 - **DSH command palette**: renamed all existing Command Palette entries from `DeepSeek Harness: ...` to `DSH: ...` and updated the command tables and context-menu references in the English, Russian and Chinese READMEs.
