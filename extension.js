@@ -5481,6 +5481,76 @@ function syncActiveEditorContext() {
   else stopActiveEditorContext();
 }
 
+// Workbench command that reveals the view container contributed by this extension.
+// The container ("dsh-panel") is contributed to contributes.viewsContainers.secondarySidebar in package.json,
+// so opening it shows the DSH panel in the Secondary Side Bar.
+const DSH_VIEW_CONTAINER_COMMAND = 'workbench.view.extension.dsh-panel';
+
+/**
+ * Automatically reveal the DSH view container on startup so the panel expands in the Secondary Side Bar
+ * without the user clicking its icon first.
+ *
+ * The reveal is deferred a little because activation can run (onStartupFinished) while the workbench is still
+ * restoring its layout and registering view-container commands; if the command is not available yet, a few
+ * quiet retries follow. Failures never break activation.
+ *
+ * @param {{initialDelayMs?: number, retryDelayMs?: number, maxAttempts?: number}} [options]
+ * @returns {{dispose: () => void}} Disposable cancelling pending timers.
+ */
+function revealDshViewOnStartup(options = {}) {
+  const initialDelayMs = options.initialDelayMs !== undefined ? options.initialDelayMs : 300;
+  const retryDelayMs = options.retryDelayMs !== undefined ? options.retryDelayMs : 400;
+  const maxAttempts = options.maxAttempts !== undefined ? options.maxAttempts : 15;
+  let disposed = false;
+  let done = false;
+  let attempt = 0;
+  let timer = null;
+
+  const tryReveal = () => {
+    timer = null;
+    if (disposed || done) return;
+    attempt += 1;
+    let result;
+    try {
+      const exec = vscode.commands && vscode.commands.executeCommand;
+      result = typeof exec === 'function'
+        ? exec.call(vscode.commands, DSH_VIEW_CONTAINER_COMMAND)
+        : Promise.reject(new Error('vscode.commands.executeCommand is unavailable'));
+    } catch (e) {
+      result = Promise.reject(e);
+    }
+    Promise.resolve(result).then(
+      () => { done = true; },
+      (e) => {
+        if (disposed || done) return;
+        const message = e && e.message ? e.message : String(e);
+        if (attempt < maxAttempts) {
+          schedule(retryDelayMs);
+        } else {
+          console.warn('[DeepSeek Harness] Could not reveal the DSH view on startup: ' + message);
+        }
+      }
+    );
+  };
+
+  const schedule = (delay) => {
+    if (disposed || done) return;
+    timer = setTimeout(tryReveal, delay);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  };
+
+  schedule(initialDelayMs);
+  return {
+    dispose() {
+      disposed = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+  };
+}
+
 function activate(context) {
   gContext = context;
   registerDshModelProvider(context);
@@ -5731,6 +5801,10 @@ function activate(context) {
   });
 
   context.subscriptions.push(viewSub, openInTabCmd, refreshCmd, openBrowserCmd, restartCmd, wsSub, sendSelectionCmd, chatStatusCmd, diagnoseModelsCmd, diagnosePluginsCmd, resetChatCmd);
+  // Expand the DSH panel in the Secondary Side Bar automatically on startup unless disabled in settings.
+  if (cfg().get('dshPanel.openOnStartup', true)) {
+    context.subscriptions.push(revealDshViewOnStartup());
+  }
 }
 
 function deactivate() {
@@ -5794,6 +5868,8 @@ module.exports.__internals = {
   collectBundledPluginReport,
   formatBundledPluginReport,
   diagnoseBundledPlugins,
+  DSH_VIEW_CONTAINER_COMMAND,
+  revealDshViewOnStartup,
   ACTIVE_EDITOR_SELECTED_TEXT_LIMIT,
   ACTIVE_EDITOR_BUFFER_TEXT_LIMIT,
   snapshotActiveEditor,

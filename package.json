@@ -58,6 +58,11 @@
           "default": true,
           "description": "Automatically run `dsh web` when DSH is detected as not running."
         },
+        "dshPanel.openOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open (expand) the DeepSeek Harness panel in the Secondary Side Bar when VS Code starts. When unchecked, the panel opens only after you click its icon or run a command. With `dshPanel.autoStart` enabled, opening the panel at startup may also start `dsh web`."
+        },
         "dshPanel.autoRegisterWorkspace": {
           "type": "boolean",
           "default": true,
@@ -177,7 +182,7 @@
       }
     },
     "viewsContainers": {
-      "activitybar": [
+      "secondarySidebar": [
         {
           "id": "dsh-panel",
           "title": "DeepSeek Harness",

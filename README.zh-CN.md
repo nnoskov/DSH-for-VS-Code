@@ -190,6 +190,7 @@
 | `dshPanel.url` | `http://127.0.0.1:3080` | 面板连接的 DSH 地址。Remote-SSH 下在「远程」设置中填写服务器端地址；它与自动启动的 `dshPanel.port` 独立 |
 | `dshPanel.host` / `dshPanel.port` | `127.0.0.1` / `3080` | 自动启动时绑定的主机与端口 |
 | `dshPanel.autoStart` | `true` | 未运行时是否自动启动 dsh |
+| `dshPanel.openOnStartup` | `true` | 启动 VS Code 时是否自动打开（展开）次级侧边栏中的 DSH 面板。取消勾选后，仅在点击图标或执行命令时打开。开启 `dshPanel.autoStart` 时，启动时打开面板也可能同时启动 `dsh web` |
 | `dshPanel.autoRegisterWorkspace` | `true` | 是否把当前工作区自动注册为 DSH 工作区 |
 | `dshPanel.autoInstallDsh` | `true` | 未安装 dsh 时是否提示并代为安装 |
 | `dshPanel.dshCommand` | `dsh` | dsh 命令（可填完整路径） |

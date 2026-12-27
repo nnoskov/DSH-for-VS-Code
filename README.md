@@ -190,6 +190,7 @@ Disable it with `dshPanel.activeEditorContext: false`: the extension then writes
 | `dshPanel.url` | `http://127.0.0.1:3080` | The DSH address the panel connects to. In Remote-SSH, set the server address in the remote settings; it is independent of `dshPanel.port`, which is used for auto-start |
 | `dshPanel.host` / `dshPanel.port` | `127.0.0.1` / `3080` | Host and port to bind for automatic launch |
 | `dshPanel.autoStart` | `true` | Whether to start dsh automatically when it is not running |
+| `dshPanel.openOnStartup` | `true` | Whether to automatically open (expand) the DSH panel in the Secondary Side Bar when VS Code starts. When off, the panel opens only after clicking its icon or running a command. With `dshPanel.autoStart` on, opening the panel at startup may also start `dsh web` |
 | `dshPanel.autoRegisterWorkspace` | `true` | Whether to automatically register the current workspace as a DSH workspace |
 | `dshPanel.autoInstallDsh` | `true` | Whether to prompt and install dsh when it is not installed |
 | `dshPanel.dshCommand` | `dsh` | dsh command (a full path is allowed) |
