@@ -24,6 +24,7 @@
     "onView:dsh.webview",
     "onCommand:dshPanel.resetChatMapping",
     "onCommand:dshPanel.chatStatus",
+    "onCommand:dshPanel.diagnoseBundledPlugins",
     "onStartupFinished"
   ],
   "contributes": {
@@ -229,6 +230,10 @@
       {
         "command": "dshPanel.diagnoseModels",
         "title": "DSH: Diagnose DSH Model Registry"
+      },
+      {
+        "command": "dshPanel.diagnoseBundledPlugins",
+        "title": "DSH: Diagnose Bundled Plugins"
       }
     ],
     "menus": {

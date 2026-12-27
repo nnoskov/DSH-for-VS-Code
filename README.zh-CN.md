@@ -310,6 +310,7 @@ Copilot 会话中途切到其他自定义模型问答、再切回 DSH 模型时�
 | `DSH: Reset DSH Session Mapping` | 清空「聊天 → DSH 会话」映射，下次提问创建全新 DSH 会话 |
 | `DSH: Check DSH Status` | 查看 DSH 是否可达、模型提供方是否注册、当前模型配置 |
 | `DSH: Diagnose DSH Model Registry` | 导出模型注册表诊断数据（排查用） |
+| `DSH: Diagnose Bundled Plugins` | 检查内置插件是否已安装到当前 `web` 配置、是否已在配置中声明，以及文件是否与扩展自带版本一致；报告输出到 **DSH Bundled Plugins** 输出频道 |
 
 > 取消等待不会杀掉 DSH 任务：任务会继续在 DSH 中运行，可到面板查看。
 

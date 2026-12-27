@@ -2685,6 +2685,323 @@ async function ensureChatListRightPlugin(profileDir) {
   );
 }
 
+// =====================================================================
+// Diagnostic command: "DSH: Diagnose Bundled Plugins"
+// =====================================================================
+
+/**
+ * Bundled plugins managed by the extension (each has a source directory under dsh-plugins/).
+ * `enabled` reflects the user setting that decides whether ensureDshPlugins installs/updates it.
+ * @returns {Array<{name: string, dirName: string, setting: string, enabled: () => boolean}>}
+ */
+function bundledPluginDefinitions() {
+  return [
+    {
+      name: CLIPBOARD_PLUGIN_NAME,
+      dirName: CLIPBOARD_PLUGIN_NAME,
+      setting: 'dshPanel.installClipboardPlugin',
+      enabled: () => cfg().get('dshPanel.installClipboardPlugin', true) !== false
+    },
+    {
+      name: FILE_LINK_PLUGIN_NAME,
+      dirName: FILE_LINK_PLUGIN_NAME,
+      setting: 'dshPanel.workspaceFileLinkAction',
+      enabled: () => fileLinkAction() !== 'off'
+    },
+    {
+      name: OPEN_EXTERNAL_PLUGIN_NAME,
+      dirName: OPEN_EXTERNAL_PLUGIN_NAME,
+      setting: 'dshPanel.installOpenExternalPlugin',
+      enabled: () => cfg().get('dshPanel.installOpenExternalPlugin', true) !== false
+    },
+    {
+      name: ACTIVE_EDITOR_PLUGIN_NAME,
+      dirName: ACTIVE_EDITOR_PLUGIN_NAME,
+      setting: 'dshPanel.activeEditorContext',
+      enabled: () => activeEditorContextEnabled()
+    },
+    {
+      name: SIDEBAR_VERSION_PLUGIN_NAME,
+      dirName: SIDEBAR_VERSION_PLUGIN_DIR,
+      setting: 'dshPanel.installSidebarVersionPlugin',
+      enabled: () => cfg().get('dshPanel.installSidebarVersionPlugin', true) !== false
+    },
+    {
+      name: CHAT_LIST_RIGHT_PLUGIN_NAME,
+      dirName: CHAT_LIST_RIGHT_PLUGIN_DIR,
+      setting: 'dshPanel.installChatListRightPlugin',
+      enabled: () => cfg().get('dshPanel.installChatListRightPlugin', true) !== false
+    }
+  ];
+}
+
+/** Compare bundled plugin text ignoring CRLF/LF differences (Windows checkouts use CRLF). */
+function normalizeBundledPluginText(text) {
+  return String(text).replace(/\r\n?/g, '\n');
+}
+
+/**
+ * Inspect one installed copy (vendor/... or node_modules/...) against the files bundled with the extension.
+ * @param {string} baseDir
+ * @param {Record<string, string>} bundledFiles
+ * @returns {Promise<{installed: boolean, version: string|null, missing: string[], different: string[]}>}
+ */
+async function inspectBundledPluginCopy(baseDir, bundledFiles) {
+  const pkg = await readJsonFile(path.join(baseDir, 'package.json'));
+  if (!pkg) {
+    return { installed: false, version: null, missing: Object.keys(bundledFiles), different: [] };
+  }
+  const missing = [];
+  const different = [];
+  for (const rel of Object.keys(bundledFiles)) {
+    try {
+      const installedText = await fs.promises.readFile(path.join(baseDir, ...rel.split('/')), 'utf8');
+      if (normalizeBundledPluginText(installedText) !== normalizeBundledPluginText(bundledFiles[rel])) {
+        different.push(rel);
+      }
+    } catch {
+      missing.push(rel);
+    }
+  }
+  return { installed: true, version: pkg.version || null, missing, different };
+}
+
+/**
+ * Whether a profile dependency declaration still points at the bundled vendor copy.
+ * Besides the canonical `file:./vendor/<dir>` spec, pnpm/the DSH plugin manager may normalize
+ * scoped packages to `link:<profile>/vendor/<dir>`; both are accepted.
+ */
+function profileDependencyPointsToVendor(spec, vendorDirName) {
+  if (typeof spec !== 'string' || spec === '') return false;
+  if (spec === vendoredPluginSpec('', vendorDirName)) return true;
+  if (!/^(?:file:|link:)/i.test(spec)) return false;
+  const normalized = spec.replace(/\\/g, '/').replace(/\/+$/, '');
+  return normalized.endsWith('/vendor/' + vendorDirName) || normalized === 'vendor/' + vendorDirName;
+}
+
+/** Human-readable state of one installed copy for the report. */
+function describeBundledPluginCopy(copy, label, totalFiles) {
+  if (!copy) return label + ': not checked (bundled source unavailable)';
+  if (!copy.installed) return label + ': MISSING (no package.json)';
+  const bad = copy.missing.length + copy.different.length;
+  let text = label + ': version ' + (copy.version || '?') + ', ' + (totalFiles - bad) + '/' + totalFiles + ' bundled files match';
+  if (copy.missing.length) text += '; missing: ' + copy.missing.join(', ');
+  if (copy.different.length) text += '; differs: ' + copy.different.join(', ');
+  return text;
+}
+
+/**
+ * Read-only: inspect the bundled plugins against the DSH web profile used by this extension.
+ * Never writes to the profile; safe to run at any time.
+ * @returns {Promise<object>}
+ */
+async function collectBundledPluginReport() {
+  const profileDir = dshWebProfileDir();
+  const profilePkg = await readJsonFile(path.join(profileDir, 'package.json'));
+  const deps = (profilePkg && profilePkg.dependencies) || {};
+  const bundles = (profilePkg && profilePkg.dsh && profilePkg.dsh.profile && Array.isArray(profilePkg.dsh.profile.bundles))
+    ? profilePkg.dsh.profile.bundles
+    : [];
+  const results = [];
+  for (const def of bundledPluginDefinitions()) {
+    let bundledFiles = null;
+    let bundledFileCount = 0;
+    let bundledVersion = null;
+    let bundleError = null;
+    try {
+      bundledFiles = readBundledPluginFiles(def.dirName);
+      bundledFileCount = Object.keys(bundledFiles).length;
+      bundledVersion = JSON.parse(bundledFiles['package.json']).version || null;
+    } catch (e) {
+      bundleError = (e && e.message) ? e.message : String(e);
+    }
+    let enabled = false;
+    try {
+      enabled = !!def.enabled();
+    } catch {
+      enabled = false;
+    }
+    const vendor = bundledFiles ? await inspectBundledPluginCopy(path.join(profileDir, VENDORED_PLUGINS_DIR, def.dirName), bundledFiles) : null;
+    const nodeModules = bundledFiles ? await inspectBundledPluginCopy(path.join(profileDir, 'node_modules', ...def.name.split('/')), bundledFiles) : null;
+    const depSpec = typeof deps[def.name] === 'string' ? deps[def.name] : null;
+    const depOk = profileDependencyPointsToVendor(depSpec, def.dirName);
+    const listedInBundles = bundles.includes(def.name);
+    const issues = [];
+    const flags = { bundleSourceError: !!bundleError, profileMissing: !profilePkg, declaration: false, missingCopy: false, versionMismatch: false, contentMismatch: false };
+    if (bundleError) {
+      issues.push('Bundled source cannot be read from the extension: ' + bundleError);
+    } else {
+      if (!profilePkg) {
+        issues.push('Profile package.json was not found: ' + path.join(profileDir, 'package.json') + ' (open the DSH panel once so the extension creates it)');
+      } else {
+        if (!depOk) {
+          flags.declaration = true;
+          if (!depSpec) issues.push('dependencies["' + def.name + '"] is missing');
+          else issues.push('dependencies["' + def.name + '"] = "' + depSpec + '" does not point to the bundled vendor/' + def.dirName + ' copy (expected "' + vendoredPluginSpec(def.name, def.dirName) + '")');
+        }
+        if (!listedInBundles) {
+          flags.declaration = true;
+          issues.push('dsh.profile.bundles does not list "' + def.name + '" (DSH will not load the plugin)');
+        }
+      }
+      for (const [label, copy] of [['vendor/' + def.dirName, vendor], ['node_modules/' + def.name, nodeModules]]) {
+        if (!copy.installed) {
+          flags.missingCopy = true;
+          issues.push(label + '/package.json is missing');
+          continue;
+        }
+        if (copy.version !== bundledVersion) {
+          flags.versionMismatch = true;
+          issues.push(label + ' version ' + (copy.version || '?') + ' differs from the bundled version ' + (bundledVersion || '?'));
+        }
+        if (copy.missing.length || copy.different.length) {
+          flags.contentMismatch = true;
+          const parts = [];
+          if (copy.different.length) parts.push('differs: ' + copy.different.join(', '));
+          if (copy.missing.length) parts.push('missing: ' + copy.missing.join(', '));
+          issues.push(label + ' is out of date (' + parts.join('; ') + ')');
+        }
+      }
+    }
+    const status = !enabled ? 'disabled' : (issues.length ? 'problem' : 'ok');
+    results.push({
+      name: def.name,
+      vendorDirName: def.dirName,
+      setting: def.setting,
+      enabled,
+      bundledVersion,
+      bundledFileCount,
+      bundleError,
+      vendor,
+      nodeModules,
+      depSpec,
+      depOk,
+      listedInBundles,
+      issues,
+      flags,
+      status
+    });
+  }
+  let extensionVersion = '?';
+  try {
+    extensionVersion = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || '?';
+  } catch {
+    // Version is informational only.
+  }
+  return {
+    generatedAt: new Date().toISOString(),
+    extensionDir: __dirname,
+    extensionVersion,
+    dshHome: dshHomeDir(),
+    dshHomeSource: process.env.DSH_HOME ? 'environment variable DSH_HOME' : 'default (~/.dsh)',
+    profileDir,
+    profilePackageFound: !!profilePkg,
+    results,
+    summary: {
+      total: results.length,
+      ok: results.filter((r) => r.status === 'ok').length,
+      problems: results.filter((r) => r.status === 'problem').length,
+      disabled: results.filter((r) => r.status === 'disabled').length
+    }
+  };
+}
+
+/** Build the plain-text report shown in the "DSH Bundled Plugins" output channel. */
+function formatBundledPluginReport(report, serviceInfo) {
+  const lines = [];
+  lines.push('DSH Bundled Plugins Diagnostic');
+  lines.push('==============================');
+  lines.push('Generated: ' + report.generatedAt);
+  lines.push('Extension: version ' + report.extensionVersion + ' at ' + report.extensionDir);
+  lines.push('DSH_HOME: ' + report.dshHome + ' (from ' + report.dshHomeSource + ')');
+  lines.push('Profile: ' + report.profileDir);
+  if (serviceInfo && typeof serviceInfo.reachable === 'boolean') {
+    lines.push('dsh web: ' + (serviceInfo.reachable ? 'reachable at ' + serviceInfo.url : 'not reachable at ' + serviceInfo.url));
+  }
+  const s = report.summary;
+  lines.push('Summary: ' + s.total + ' bundled plugin(s), ' + s.ok + ' OK, ' + s.problems + ' problem(s), ' + s.disabled + ' skipped by settings');
+  lines.push('');
+  const markers = { ok: '[OK]', problem: '[PROBLEM]', disabled: '[SKIPPED]' };
+  for (const r of report.results) {
+    lines.push(markers[r.status] + ' ' + r.name + ' ' + (r.bundledVersion || '?'));
+    if (r.status === 'disabled') {
+      const active = (r.vendor && r.vendor.installed) || (r.nodeModules && r.nodeModules.installed) || r.listedInBundles;
+      lines.push('     disabled by ' + r.setting + '; the extension does not install or update it.' +
+        (active ? ' A copy is still present in the profile and may still be loaded by DSH.' : ''));
+    } else {
+      lines.push('     enabled by ' + r.setting);
+    }
+    lines.push('     ' + describeBundledPluginCopy(r.vendor, 'vendor/' + r.vendorDirName, r.bundledFileCount));
+    lines.push('     ' + describeBundledPluginCopy(r.nodeModules, 'node_modules/' + r.name, r.bundledFileCount));
+    const depText = r.depSpec
+      ? '"' + r.depSpec + '"' + (r.depOk ? ' (points to the bundled vendor copy)' : ' (does not point to the bundled vendor copy)')
+      : 'missing';
+    lines.push('     profile declaration: dependencies=' + depText + '; dsh.profile.bundles=' + (r.listedInBundles ? 'listed' : 'NOT listed'));
+    for (const issue of r.issues) {
+      lines.push('     ! ' + issue);
+    }
+    lines.push('');
+  }
+
+  const problems = report.results.filter((r) => r.status === 'problem');
+  if (problems.length === 0) {
+    lines.push(s.disabled === s.total
+      ? 'All bundled plugins are disabled by settings; nothing to check.'
+      : 'All enabled bundled plugins are installed and match the files shipped with this extension.');
+    lines.push('If the panel still shows old behavior, restart dsh web ("DSH: Restart dsh web").');
+    return lines.join('\n');
+  }
+  lines.push('Hints:');
+  const has = (flag) => problems.some((r) => r.flags && r.flags[flag]);
+  if (has('missingCopy') || has('profileMissing') || has('declaration') || has('versionMismatch')) {
+    lines.push('- Open the DSH panel once (this runs the bundled plugin installer) or run "DSH: Restart dsh web"; the extension installs/repairs missing, undeclared or old-version copies.');
+  }
+  if (has('contentMismatch')) {
+    lines.push("- A copy differs from the bundled source while its version is unchanged: ensureBundledPlugin only rewrites copies when the version changes. Bump the plugin version in dsh-plugins/<dir>/package.json and rebuild/reinstall the VSIX, or delete that plugin's vendor/<dir> and node_modules/<name> copies in the profile and open the DSH panel again.");
+  }
+  if (has('bundleSourceError')) {
+    lines.push('- The extension installation is incomplete: dsh-plugins/ is missing or broken. Reinstall the extension/VSIX.');
+  }
+  lines.push('- After plugins are installed or repaired while dsh web is already running, restart dsh web so it loads them.');
+  return lines.join('\n');
+}
+
+// Output channel for the bundled plugins diagnostic (created on first use).
+let bundledPluginsOutputChannel = null;
+
+/**
+ * Command handler: inspect bundled plugins, print a read-only report to the "DSH Bundled Plugins" output channel,
+ * and show a one-line summary notification.
+ * @returns {Promise<object>} The collected report (also used by tests/diagnostics).
+ */
+async function diagnoseBundledPlugins() {
+  const report = await collectBundledPluginReport();
+  const url = getUrl();
+  let reachable = false;
+  try {
+    reachable = await checkUrl(url);
+  } catch {
+    reachable = false;
+  }
+  const text = formatBundledPluginReport(report, { reachable, url });
+  if (!bundledPluginsOutputChannel) {
+    bundledPluginsOutputChannel = vscode.window.createOutputChannel('DSH Bundled Plugins');
+    if (gContext && Array.isArray(gContext.subscriptions)) gContext.subscriptions.push(bundledPluginsOutputChannel);
+  }
+  bundledPluginsOutputChannel.clear();
+  bundledPluginsOutputChannel.appendLine(text);
+  bundledPluginsOutputChannel.show(true);
+  const s = report.summary;
+  if (s.problems > 0) {
+    vscode.window.showWarningMessage('DSH bundled plugins: ' + s.problems + ' problem(s) found in ' + s.total + ' plugin(s). See the "DSH Bundled Plugins" output channel.');
+  } else if (s.disabled === s.total) {
+    vscode.window.showInformationMessage('DSH bundled plugins: all plugins are disabled by settings.');
+  } else {
+    vscode.window.showInformationMessage('DSH bundled plugins: all ' + (s.total - s.disabled) + ' enabled plugin(s) are installed and up to date.' + (s.disabled ? ' ' + s.disabled + ' disabled by settings.' : ''));
+  }
+  return report;
+}
+
 /**
  * Configuration for workspace file link click behavior.
  * @returns {'revealAndOpen'|'revealOnly'|'off'}
@@ -5398,6 +5715,10 @@ function activate(context) {
     diagnoseModels().catch((e) => vscode.window.showErrorMessage('诊断失败：' + (e && e.message ? e.message : String(e))));
   });
 
+  const diagnosePluginsCmd = vscode.commands.registerCommand('dshPanel.diagnoseBundledPlugins', () => {
+    diagnoseBundledPlugins().catch((e) => vscode.window.showErrorMessage('DSH bundled plugin diagnostic failed: ' + (e && e.message ? e.message : String(e))));
+  });
+
   const chatStatusCmd = vscode.commands.registerCommand('dshPanel.chatStatus', () => {
     showChatStatus().catch((e) => vscode.window.showErrorMessage('检查 DSH 状态失败：' + (e && e.message ? e.message : String(e))));
   });
@@ -5409,7 +5730,7 @@ function activate(context) {
     vscode.window.showInformationMessage('已重置 DSH 会话映射：下次提问将创建新的 DSH 会话。');
   });
 
-  context.subscriptions.push(viewSub, openInTabCmd, refreshCmd, openBrowserCmd, restartCmd, wsSub, sendSelectionCmd, chatStatusCmd, diagnoseModelsCmd, resetChatCmd);
+  context.subscriptions.push(viewSub, openInTabCmd, refreshCmd, openBrowserCmd, restartCmd, wsSub, sendSelectionCmd, chatStatusCmd, diagnoseModelsCmd, diagnosePluginsCmd, resetChatCmd);
 }
 
 function deactivate() {
@@ -5467,6 +5788,12 @@ module.exports.__internals = {
   ensureChatListRightPlugin,
   CHAT_LIST_RIGHT_PLUGIN_NAME,
   readBundledPluginFiles,
+  bundledPluginDefinitions,
+  inspectBundledPluginCopy,
+  profileDependencyPointsToVendor,
+  collectBundledPluginReport,
+  formatBundledPluginReport,
+  diagnoseBundledPlugins,
   ACTIVE_EDITOR_SELECTED_TEXT_LIMIT,
   ACTIVE_EDITOR_BUFFER_TEXT_LIMIT,
   snapshotActiveEditor,

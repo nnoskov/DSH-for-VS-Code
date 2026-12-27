@@ -306,6 +306,7 @@ If you switch to another user model mid-session in Copilot, ask it questions, an
 | `DSH: Reset DSH Session Mapping` | Clear the chat → DSH session mapping; the next question creates a new DSH session |
 | `DSH: Check DSH Status` | Check DSH reachability, model-provider registration and the current model configuration |
 | `DSH: Diagnose DSH Model Registry` | Export model-registry diagnostic data (for troubleshooting) |
+| `DSH: Diagnose Bundled Plugins` | Check whether the bundled plugins are installed in the active DSH web profile, declared there, and identical to the files shipped with the extension; the report opens in the **DSH Bundled Plugins** output channel |
 
 > Canceling the wait does not stop the DSH task: it keeps running in DSH and can be viewed in the panel.
 
