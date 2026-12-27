@@ -4852,7 +4852,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
     }
     // No longer write "⏳ Submitted to DeepSeek Harness…" into the user-visible answer; retain provenance detection with an invisible marker.
     progress.report(makeTextPart(DSH_ANSWER_MARKER));
-    console.log('[DeepSeek Harness] dsh 模型请求已提交，session=' + sid);
+    console.log('[DeepSeek Harness] DSH model request submitted，session=' + sid);
 
     while (Date.now() < deadline) {
       if (token.isCancellationRequested) {
@@ -4867,7 +4867,7 @@ async function handleDshModelRequest(model, messages, options, progress, token) 
       } catch (e) {
         entry.pending = false;
         try { await gContext.globalState.update(DSH_MODEL_MAP_KEY, map); } catch (_) {}
-        progress.report(makeTextPart('\n\n> ⚠️ 读取 DSH 任务状态失败：' + e.message + '（任务可能仍在运行，可到 DSH 面板查看）'));
+        progress.report(makeTextPart('\n\n> ⚠️ Failed to read DSH task status: ' + e.message + ' (The task may still be running; you can check it in the DSH panel.) '));
         return;
       }
       const events = (hist && Array.isArray(hist.events)) ? hist.events : [];
@@ -5059,15 +5059,15 @@ function registerDshModelProvider(context) {
     const dshModelDefs = DSH_MODEL_DEFS;
     const dshReasoningEffortSchema = {
       type: 'string',
-      title: '推理档位',
+      title: 'Reasoning Mode',
       default: 'high',
       enum: ['none', 'low', 'high', 'max'],
-      enumItemLabels: ['关闭（off）', '低', '高', '最高'],
+      enumItemLabels: ['Сlosure（off）', 'Low', 'High', 'Highest'],
       enumDescriptions: [
-        '关闭推理（对应 DSH 档位 off）',
-        '低档推理',
-        '高档推理（DSH 默认档位）',
-        '最高档推理'
+        'Disable inference (corresponds to the "off" setting for DSH) ',
+        'Low-grade reasoning ',
+        'High-Level Reasoning (DSH default setting) ',
+        'Top-Tier Mystery '
       ],
       group: 'navigation'
     };
@@ -5080,7 +5080,7 @@ function registerDshModelProvider(context) {
           family: 'dsh',
           version: '0.8.9',
           detail: m.detail,
-          tooltip: 'DeepSeek Harness：在工作区解析任务、执行工具后解答；模型与推理档位可配置',
+          tooltip: 'DeepSeek Harness：Analyze tasks and execute tools within the workspace before providing an answer; model and reasoning settings are configurable.',
           // Context/output limits match the actual model configuration on the DSH side (llm-deepseek: contextWindow 1000000,
           // maxTokens 393216) — VS Code uses this to decide how much history to pass to DSH; setting it too low silently truncates.
           maxInputTokens: 1000000,
