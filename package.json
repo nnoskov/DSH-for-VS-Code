@@ -14,7 +14,13 @@
     "vscode": "^1.75.0"
   },
   "categories": [
+    "AI",
+    "Chat",
     "Other"
+  ],
+  "keywords": [
+    "DSH",
+    "DeepSeek"
   ],
   "main": "./extension.js",
   "extensionKind": [
