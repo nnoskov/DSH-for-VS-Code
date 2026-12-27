@@ -41,7 +41,7 @@
       }
     ],
     "configuration": {
-      "title": "DeepSeek Harness Panel",
+      "title": "DSH Panel",
       "properties": {
         "dshPanel.url": {
           "type": "string",
