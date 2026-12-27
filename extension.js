@@ -469,17 +469,17 @@ async function ensureDshInstalled() {
   }
 
   const choice = await vscode.window.showWarningMessage(
-    '检测到当前环境未安装 DeepSeek Harness (dsh)，是否现在安装？',
+    'DeepSeek Harness (dsh) is not installed in the current environment. Would you like to install it now?',
     { modal: true },
-    '安装'
+    'Install'
   );
-  if (choice !== '安装') {
+  if (choice !== 'Install') {
     return false;
   }
 
   const installed = await vscode.window.withProgress({
     location: vscode.ProgressLocation.Notification,
-    title: '正在安装 DeepSeek Harness（npm install -g @deepseek-ai/dsh）…',
+    title: 'Installing DeepSeek Harness (npm install -g @deepseek-ai/dsh)…',
     cancellable: false
   }, async () => {
     try {
@@ -488,9 +488,9 @@ async function ensureDshInstalled() {
     } catch (e) {
       // Desktop app users usually do not have Node/npm: explicitly offer the "install the desktop app" option so they do not have to dig through logs.
       const hint = process.platform === 'win32'
-        ? '（也可改用官网 Windows 桌面版，扩展会自动识别它；或在 dshPanel.dshCommand 里直接指定其 CLI 路径）'
+        ? ' Alternatively, you can switch to the official Windows desktop version—the extension will detect it automatically—or specify the path to its CLI executable directly within `dshPanel.dshCommand`. '
         : '';
-      vscode.window.showErrorMessage(`DeepSeek Harness 安装失败：${e.message}${hint}`);
+      vscode.window.showErrorMessage(`DeepSeek Harness installation failed: ${e.message}${hint}`);
       return false;
     }
   });
