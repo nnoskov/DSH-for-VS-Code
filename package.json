@@ -2,7 +2,7 @@
   "name": "dsh-panel-vscode",
   "displayName": "DSH for VS Code (dev)",
   "description": "Open DeepSeek Harness in a VS Code sidebar or tab, or use DSH models through Copilot Chat. 2.0 adds active VS Code editor context and English-first documentation and settings UI, while keeping the Copilot bridge, remote mode and authentication improvements from 1.1.x.",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "publisher": "nnoskov",
   "license": "MIT",
   "icon": "media/icon.png",

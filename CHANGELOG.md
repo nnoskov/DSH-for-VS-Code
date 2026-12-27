@@ -2,6 +2,15 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。完整提交历史见 [GitHub](https://github.com/nnoskov/DSH-for-VS-Code/commits/main)。
 
+## 2.1.0 — DSH command palette, bundled plugin diagnostics and Secondary Side Bar
+
+- **DSH command palette**: renamed all existing Command Palette entries from `DeepSeek Harness: ...` to `DSH: ...` and updated the command tables and context-menu references in the English, Russian and Chinese READMEs.
+- **New command `DSH: Diagnose Bundled Plugins`**: read-only diagnostic that checks every bundled plugin in the active DSH web profile (`vendor/` and `node_modules/` copies, version and file-content parity with the extension's `dsh-plugins/` sources, profile dependencies and `dsh.profile.bundles` declarations, and the controlling `dshPanel.*` settings). The report opens in the new **DSH Bundled Plugins** output channel with a summary notification and repair hints.
+- **Secondary Side Bar**: moved the `dsh-panel` view container from the Activity Bar to `contributes.viewsContainers.secondarySidebar` and added automatic reveal of the panel after startup (with quiet retries while the workbench registers the view-container command).
+- **New setting `dshPanel.openOnStartup` (default `true`)**: controls the automatic reveal of the DSH panel when VS Code starts. When disabled, the panel opens only after clicking its icon or running a command. With `dshPanel.autoStart` enabled, opening the panel at startup may also start `dsh web`.
+- **Logging**: translated the DSH language model provider registration and failure logs from Chinese to English.
+- **Tests**: added `test/diagnose-bundled-plugins.test.js` (61 assertions) and `test/reveal-on-startup.test.js` (20 assertions).
+
 ## 2.0.1 — Automated Marketplace releases and fork identity cleanup
 
 - **Automated releases**: added a GitHub Actions workflow triggered by `release.published`. It validates that the tag matches `package.json` and that the manifest identifies the fork as `nnoskov.dsh-panel-vscode`, packages `dsh-panel-vscode-<version>.vsix`, attaches it to the GitHub Release, and publishes to Visual Studio Marketplace with Trusted Publishing (OIDC) and `--skip-duplicate`.
