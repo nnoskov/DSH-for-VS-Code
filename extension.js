@@ -3276,11 +3276,11 @@ function handleWebviewMessage(msg, webview) {
     revealWorkspaceTarget(msg, webview).catch(() => replyRevealResult(webview, token, false));
   } else if (msg && msg.type === 'insert-selection-ack') {
     if (msg.status === 'forwarded') {
-      vscode.window.showInformationMessage('已转发到 DSH 对话框');
+      vscode.window.showInformationMessage('Forwarded to the DSH conversation window');
     } else if (msg.status === 'no-frame') {
-      vscode.window.showErrorMessage('转发失败：面板未加载 DSH iframe，请点「刷新」后重试');
+      vscode.window.showErrorMessage('Forwarding failed: The DSH iframe failed to load. Please click "Refresh" and try again.');
     } else {
-      vscode.window.showErrorMessage('转发失败：未知错误');
+      vscode.window.showErrorMessage('Forwarding failed: Unknown error');
     }
   }
 }
