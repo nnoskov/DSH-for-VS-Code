@@ -1,6 +1,6 @@
 # Changelog
 
-This project follows [Semantic Versioning](https://semver.org/lang/zh-CN/). See [GitHub](https://github.com/nnoskov/DSH-for-VS-Code/commits/main) for the full commit history.
+This project follows [Semantic Versioning](https://semver.org/). See [GitHub](https://github.com/nnoskov/DSH-for-VS-Code/commits/main) for the full commit history.
 
 ## 2.1.0 — DSH command palette, bundled plugin diagnostics and Secondary Side Bar
 
